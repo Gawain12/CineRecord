@@ -605,7 +605,7 @@ async fn test_cinepersona_handler(
             let config = state.config.try_read().ok()?;
             config.cinepersona.base_url.clone()
         })
-        .unwrap_or_else(|| "https://film.133339.xyz".to_string());
+        .unwrap_or_else(|| "https://cinepersona.com".to_string());
     let base_url = base_url.trim_end_matches('/').to_string();
 
     let api_key = payload.api_key.or_else(|| {
@@ -693,7 +693,7 @@ async fn sync_cinepersona_handler(
             let config = state.config.try_read().ok()?;
             config.cinepersona.base_url.clone()
         })
-        .unwrap_or_else(|| "https://film.133339.xyz".to_string());
+        .unwrap_or_else(|| "https://cinepersona.com".to_string());
     let base_url = base_url.trim_end_matches('/').to_string();
 
     let api_key = payload.api_key.or_else(|| {

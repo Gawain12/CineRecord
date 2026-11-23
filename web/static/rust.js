@@ -2058,7 +2058,7 @@ function updateCinePersonaRegisterLink() {
     if (registerBtn && baseUrlInput) {
         let val = baseUrlInput.value.trim();
         if (!val) {
-            val = "https://film.133339.xyz";
+            val = "https://cinepersona.com";
         }
         registerBtn.href = val;
     }

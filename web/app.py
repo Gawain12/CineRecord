@@ -607,7 +607,7 @@ def fetch_media_server_library(config):
 
 def normalize_cinepersona_url(url):
     if not url:
-        return 'https://film.133339.xyz'
+        return 'https://cinepersona.com'
     return str(url).strip().rstrip('/')
 
 def extract_wishlist_imdb_id(record):
@@ -3151,16 +3151,16 @@ def _cp_headers(api_key):
 
 @socketio.on('test_cinepersona')
 def handle_test_cinepersona(data=None):
-    """GET /api/open/v1/me – verify API key."""
+    """GET /open/v1/me – verify API key."""
     import requests as _req
     data = data or {}
-    base_url = (data.get('base_url') or read_config().get('cinepersona_base_url', 'https://film.133339.xyz')).rstrip('/')
+    base_url = (data.get('base_url') or read_config().get('cinepersona_base_url', 'https://cinepersona.com')).rstrip('/')
     api_key  = data.get('api_key')  or read_config().get('cinepersona_api_key', '')
     if not api_key:
         emit('cinepersona_test_result', {'ok': False, 'error': '未填写 API Key'})
         return
     try:
-        resp = _req.get(f'{base_url}/api/open/v1/me', headers=_cp_headers(api_key), timeout=10)
+        resp = _req.get(f'{base_url}/open/v1/me', headers=_cp_headers(api_key), timeout=10)
         if resp.status_code == 200:
             me = resp.json()
             username = me.get('name') or me.get('username') or me.get('displayName', '')
@@ -3187,13 +3187,13 @@ def handle_test_cinepersona(data=None):
 
 @socketio.on('sync_to_cinepersona')
 def handle_sync_to_cinepersona(data=None):
-    """Batch POST /api/open/v1/sync with all local movie data."""
+    """Batch POST /open/v1/sync with all local movie data."""
     import requests as _req
     import threading, math
 
     data = data or {}
     cfg = read_config()
-    base_url = (data.get('base_url') or cfg.get('cinepersona_base_url', 'https://film.133339.xyz')).rstrip('/')
+    base_url = (data.get('base_url') or cfg.get('cinepersona_base_url', 'https://cinepersona.com')).rstrip('/')
     api_key  = data.get('api_key')  or cfg.get('cinepersona_api_key', '')
     if not api_key:
         emit('log', {'message': '⚠️ 请先设置 CinePersona API Key', 'type': 'warning'})
@@ -3310,7 +3310,7 @@ def handle_sync_to_cinepersona(data=None):
                 batch = items[i * batch_size:(i + 1) * batch_size]
                 payload = {'items': batch, 'options': {'strict': False}}
                 try:
-                    resp = _req.post(f'{base_url}/api/open/v1/sync',
+                    resp = _req.post(f'{base_url}/open/v1/sync',
                                      json=payload, headers=_cp_headers(api_key), timeout=60)
                     if resp.status_code == 200:
                         result = resp.json()
@@ -3340,17 +3340,17 @@ def handle_sync_to_cinepersona(data=None):
 
 @socketio.on('cinepersona_trakt_connect')
 def handle_cp_trakt_connect(data=None):
-    """GET /api/open/v1/trakt/connect-url and emit the authorizeUrl."""
+    """GET /open/v1/trakt/connect-url and emit the authorizeUrl."""
     import requests as _req
     data = data or {}
     cfg = read_config()
-    base_url = (data.get('base_url') or cfg.get('cinepersona_base_url', 'https://film.133339.xyz')).rstrip('/')
+    base_url = (data.get('base_url') or cfg.get('cinepersona_base_url', 'https://cinepersona.com')).rstrip('/')
     api_key  = data.get('api_key') or cfg.get('cinepersona_api_key', '')
     if not api_key:
         emit('log', {'message': '⚠️ 未配置 CinePersona API Key', 'type': 'warning'})
         return
     try:
-        resp = _req.get(f'{base_url}/api/open/v1/trakt/connect-url', headers=_cp_headers(api_key), timeout=10)
+        resp = _req.get(f'{base_url}/open/v1/trakt/connect-url', headers=_cp_headers(api_key), timeout=10)
         if resp.status_code == 200:
             url = resp.json().get('authorizeUrl') or resp.json().get('url', '')
             emit('cinepersona_trakt_url', {'url': url})
@@ -3363,14 +3363,14 @@ def handle_cp_trakt_connect(data=None):
 
 @socketio.on('cinepersona_trakt_status')
 def handle_cp_trakt_status(data=None):
-    """GET /api/open/v1/trakt/status."""
+    """GET /open/v1/trakt/status."""
     import requests as _req
     data = data or {}
     cfg = read_config()
-    base_url = (data.get('base_url') or cfg.get('cinepersona_base_url', 'https://film.133339.xyz')).rstrip('/')
+    base_url = (data.get('base_url') or cfg.get('cinepersona_base_url', 'https://cinepersona.com')).rstrip('/')
     api_key  = data.get('api_key') or cfg.get('cinepersona_api_key', '')
     try:
-        resp = _req.get(f'{base_url}/api/open/v1/trakt/status', headers=_cp_headers(api_key), timeout=10)
+        resp = _req.get(f'{base_url}/open/v1/trakt/status', headers=_cp_headers(api_key), timeout=10)
         if resp.status_code == 200:
             j = resp.json()
             emit('cinepersona_trakt_status_result', {
@@ -3386,18 +3386,18 @@ def handle_cp_trakt_status(data=None):
 
 @socketio.on('cinepersona_trakt_sync')
 def handle_cp_trakt_sync(data=None):
-    """POST /api/open/v1/trakt/sync."""
+    """POST /open/v1/trakt/pull."""
     import requests as _req
     data = data or {}
     cfg = read_config()
-    base_url = (data.get('base_url') or cfg.get('cinepersona_base_url', 'https://film.133339.xyz')).rstrip('/')
+    base_url = (data.get('base_url') or cfg.get('cinepersona_base_url', 'https://cinepersona.com')).rstrip('/')
     api_key  = data.get('api_key') or cfg.get('cinepersona_api_key', '')
     if not api_key:
         emit('log', {'message': '⚠️ 未配置 CinePersona API Key', 'type': 'warning'})
         return
     try:
         emit('log', {'message': '⏳ 从 Trakt 拉取数据到 CinePersona……', 'type': 'info'})
-        resp = _req.post(f'{base_url}/api/open/v1/trakt/sync', headers=_cp_headers(api_key), timeout=60)
+        resp = _req.post(f'{base_url}/open/v1/trakt/pull', headers=_cp_headers(api_key), timeout=60)
         if resp.status_code == 200:
             j = resp.json()
             emit('log', {'message': f'✅ Trakt 同步完成：{j}', 'type': 'success'})

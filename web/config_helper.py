@@ -33,7 +33,7 @@ def get_config_path():
             'media_server_url': '',
             'media_server_api_key': '',
             'cinepersona_url': '',
-            'cinepersona_base_url': 'https://film.133339.xyz',
+            'cinepersona_base_url': 'https://cinepersona.com',
             'cinepersona_api_key': '',
             'cinepersona_session_cookie': '',
             'cinepersona_consent': False,

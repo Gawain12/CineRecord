@@ -911,7 +911,7 @@ async fn run_cinepersona_sync_task(
         .cinepersona
         .base_url
         .clone()
-        .unwrap_or_else(|| "https://film.133339.xyz".to_string())
+        .unwrap_or_else(|| "https://cinepersona.com".to_string())
         .trim_end_matches('/')
         .to_string();
     let api_key = config

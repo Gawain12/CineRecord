@@ -681,13 +681,13 @@ document.addEventListener('DOMContentLoaded', () => {
         // Legacy field still present for backward compat
         if (cinepersonaUrl) cinepersonaUrl.value = config.cinepersona_url || '';
         // New API-key-based fields
-        if (cinepersonaBaseUrl) cinepersonaBaseUrl.value = config.cinepersona_base_url || 'https://film.133339.xyz';
+        if (cinepersonaBaseUrl) cinepersonaBaseUrl.value = config.cinepersona_base_url || 'https://cinepersona.com';
         if (cinepersonaApiKey && config.cinepersona_api_key) cinepersonaApiKey.value = config.cinepersona_api_key;
         if (cinepersonaCookie && config.cinepersona_session_cookie) cinepersonaCookie.value = config.cinepersona_session_cookie;
         if (cinepersonaConsent) cinepersonaConsent.checked = !!config.cinepersona_consent;
         if (cinepersonaAutoSync) cinepersonaAutoSync.checked = !!config.cinepersona_auto_sync;
 
-        const cpBase = (config.cinepersona_base_url || config.cinepersona_url || 'https://film.133339.xyz').replace(/\/+$/, '');
+        const cpBase = (config.cinepersona_base_url || config.cinepersona_url || 'https://cinepersona.com').replace(/\/+$/, '');
         const cinepersonaLink = document.getElementById('cinepersona-link');
         const cinepersonaImportLink = document.getElementById('cinepersona-import-link');
         const cinepersonaLinkSettings = document.getElementById('cinepersona-link-settings');
@@ -757,7 +757,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const cinepersonaExportBtn = document.getElementById('cinepersona-export-import-btn');
     if (cinepersonaExportBtn) {
         cinepersonaExportBtn.addEventListener('click', () => {
-            const cpUrl = document.getElementById('cinepersona-url')?.value || 'https://film.133339.xyz';
+            const cpUrl = document.getElementById('cinepersona-url')?.value || 'https://cinepersona.com';
             const cpBase = cpUrl.replace(/\/+$/, '');
 
             // Trigger download
@@ -791,7 +791,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function getCinepersonaBaseUrl() {
         return (document.getElementById('cp-card-base-url')?.value
             || document.getElementById('cinepersona-base-url')?.value
-            || 'https://film.133339.xyz').replace(/\/+$/, '');
+            || 'https://cinepersona.com').replace(/\/+$/, '');
     }
 
     function _setCpConnected(info) {
@@ -850,7 +850,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (cpTestBtn) {
         cpTestBtn.addEventListener('click', () => {
             const apiKey = document.getElementById('cinepersona-api-key')?.value || '';
-            const baseUrl = (document.getElementById('cinepersona-base-url')?.value || 'https://film.133339.xyz').replace(/\/+$/, '');
+            const baseUrl = (document.getElementById('cinepersona-base-url')?.value || 'https://cinepersona.com').replace(/\/+$/, '');
             if (!apiKey) { log('⚠️ 请先填入 CinePersona API Key', 'warning'); return; }
             cpTestBtn.disabled = true; cpTestBtn.textContent = '测试中…';
             socket.emit('test_cinepersona', { base_url: baseUrl, api_key: apiKey });
@@ -2660,7 +2660,7 @@ document.addEventListener('DOMContentLoaded', () => {
             server_username: document.getElementById('server-username')?.value?.trim() || 'cinerecord',
             server_password: document.getElementById('server-password')?.value || '',
             cinepersona_url: document.getElementById('cinepersona-url')?.value?.trim() || '',
-            cinepersona_base_url: document.getElementById('cinepersona-base-url')?.value?.trim() || 'https://film.133339.xyz',
+            cinepersona_base_url: document.getElementById('cinepersona-base-url')?.value?.trim() || 'https://cinepersona.com',
             cinepersona_api_key: document.getElementById('cinepersona-api-key')?.value || '',
             cinepersona_session_cookie: document.getElementById('cinepersona-session-cookie')?.value || '',
             cinepersona_consent: !!document.getElementById('cinepersona-consent')?.checked,
@@ -2688,7 +2688,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (cinepersonaLinkSettings) cinepersonaLinkSettings.href = base;
             if (cinepersonaImportLinkSettings) cinepersonaImportLinkSettings.href = `${base}/import`;
         } else {
-            const base = 'https://film.133339.xyz';
+            const base = 'https://cinepersona.com';
             const cinepersonaLink = document.getElementById('cinepersona-link');
             const cinepersonaImportLink = document.getElementById('cinepersona-import-link');
             const cinepersonaLinkSettings = document.getElementById('cinepersona-link-settings');
