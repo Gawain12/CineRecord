@@ -5,8 +5,6 @@ on:
     branches:
       - main
       - dev
-    tags:
-      - "v*"
   pull_request:
     branches:
       - main
@@ -25,6 +23,35 @@ env:
   REGISTRY_IMAGE: ghcr.io/gawain12/cinerecord
 
 jobs:
+  # A push to main whose Cargo.toml version has no tag yet is published as a release.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      number: ${{ steps.version.outputs.number }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        run: |
+          number="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          test -n "$number"
+          release=false
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            status=0
+            git ls-remote --exit-code --tags origin "refs/tags/v$number" >/dev/null || status=$?
+            case "$status" in
+              0) ;;
+              2) release=true ;;
+              *) exit "$status" ;;
+            esac
+          fi
+          {
+            echo "number=$number"
+            echo "tag=v$number"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -41,7 +68,7 @@ jobs:
         run: node --check web/static/rust.js
 
   docker:
-    needs: test
+    needs: [version, test]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -54,7 +81,7 @@ jobs:
         run: |
           docker run --detach --rm \
             --name cinerecord-smoke \
-            --publish 18001:18000 \
+            --publish 18001:8000 \
             cinerecord:ci
           trap "docker stop cinerecord-smoke >/dev/null 2>&1 || true" EXIT
           for _ in $(seq 1 80); do
@@ -81,7 +108,7 @@ jobs:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
             type=ref,event=branch
-            type=ref,event=tag
+            type=raw,value=${{ needs.version.outputs.tag }},enable=${{ needs.version.outputs.release == 'true' }}
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
       - name: Publish Docker image
         if: github.event_name == 'push'
@@ -95,7 +122,7 @@ jobs:
 
   build-windows:
     if: github.event_name != 'pull_request'
-    needs: test
+    needs: [version, test]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,7 +130,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build Windows client
         env:
-          CINERECORD_VERSION: ${{ github.ref_name }}
+          CINERECORD_VERSION: ${{ needs.version.outputs.number }}
         shell: pwsh
         run: scripts/package_rust_windows.ps1
       - name: Validate Windows executable
@@ -158,7 +185,7 @@ jobs:
 
   build-macos-arm:
     if: github.event_name != 'pull_request'
-    needs: test
+    needs: [version, test]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -166,7 +193,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build macOS ARM package
         env:
-          CINERECORD_VERSION: ${{ github.ref_name }}
+          CINERECORD_VERSION: ${{ needs.version.outputs.number }}
         run: |
           chmod +x scripts/package_rust_macos.sh
           scripts/package_rust_macos.sh
@@ -203,12 +230,13 @@ jobs:
             dist-rust/CineRecord-macOS-arm64.zip
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [docker, build-windows, build-macos-arm]
+    if: needs.version.outputs.release == 'true'
+    needs: [version, docker, build-windows, build-macos-arm]
     permissions:
       contents: write
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: CineRecord-Windows-x64
@@ -219,5 +247,9 @@ jobs:
           path: release
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: CineRecord ${{ needs.version.outputs.tag }}
+          body_path: docs/releases/${{ needs.version.outputs.tag }}.md
           files: release/*
-          generate_release_notes: true
+          fail_on_unmatched_files: true

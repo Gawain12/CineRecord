@@ -1,7 +1,7 @@
 $ErrorActionPreference = "Stop"
 
 $RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$Version = if ($env:CINERECORD_VERSION) { $env:CINERECORD_VERSION } else { "0.1.0" }
+$Version = if ($env:CINERECORD_VERSION) { $env:CINERECORD_VERSION } else { "2.0.0" }
 $DistDir = Join-Path $RootDir "dist-rust"
 $PackageName = "CineRecord-Windows-x64"
 $PackageDir = Join-Path $DistDir $PackageName

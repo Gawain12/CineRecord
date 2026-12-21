@@ -16,7 +16,10 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use cinerecord_core::{AppConfig, AppEvent};
-use cinerecord_storage::{StoragePaths, connect, load_or_init_config};
+use cinerecord_storage::{
+    StoragePaths, adopt_legacy_home, connect, import_legacy_library_once, legacy_server_login,
+    load_or_init_config,
+};
 use tokio::sync::{RwLock, broadcast};
 use tower_http::trace::TraceLayer;
 use tracing::info;
@@ -52,6 +55,11 @@ async fn main() -> Result<()> {
     let app_home = resolve_app_home()?;
     let paths = StoragePaths::from_repo_root(&app_home);
     init_tracing(&paths)?;
+    match adopt_legacy_home(&paths, &legacy_home_candidates()) {
+        Ok(Some(source)) => info!("Copied settings and data from {}", source.display()),
+        Ok(None) => {}
+        Err(error) => tracing::warn!("Could not copy the old version's data: {error:#}"),
+    }
     let config = load_or_init_config(&paths).await?;
     let host = env::var("CINERECORD_HOST").unwrap_or_else(|_| config.app.host.clone());
     let port = env::var("CINERECORD_PORT")
@@ -68,7 +76,16 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    let first_start = !paths.db_path.exists();
     let pool = connect(&paths).await?;
+    if first_start {
+        for (platform, result) in import_legacy_library_once(&paths, &config, &pool).await {
+            match result {
+                Ok(count) => info!("Imported {count} {platform} items from the old version"),
+                Err(error) => tracing::warn!("Old {platform} data was not imported: {error:#}"),
+            }
+        }
+    }
     let (event_tx, _) = broadcast::channel(512);
     append_bootstrap_log(
         &paths,
@@ -78,6 +95,7 @@ async fn main() -> Result<()> {
         ),
     )?;
 
+    let server_auth = auth::ServerAuth::load(legacy_server_login(&paths));
     let app_state = AppState {
         paths,
         config: Arc::new(RwLock::new(config.clone())),
@@ -87,7 +105,7 @@ async fn main() -> Result<()> {
         media_server_cache: Arc::new(RwLock::new(None)),
         media_server_failed_at: Arc::new(RwLock::new(None)),
         media_server_fetch_lock: Arc::new(tokio::sync::Mutex::new(())),
-        server_auth: auth::ServerAuth::from_env(),
+        server_auth,
     };
 
     scheduler::spawn_scheduler_loop(app_state.clone());
@@ -144,7 +162,7 @@ fn open_browser(url: &str) -> Result<()> {
 
 fn build_router(state: AppState) -> Router {
     if state.server_auth.is_some() {
-        info!("Login required (CINERECORD_PASSWORD is set)");
+        info!("Login required");
     }
     Router::new()
         .merge(api::router())
@@ -218,6 +236,22 @@ fn resolve_app_home() -> Result<PathBuf> {
     }
 
     Ok(current_dir.join("CineRecordData"))
+}
+
+/// Folders where the Python desktop app kept `config/` and `data/`: next to the program.
+/// Skipped when the user picked a data folder, except for the one the macOS launcher passes.
+fn legacy_home_candidates() -> Vec<PathBuf> {
+    if let Some(path) = non_empty_env("CINERECORD_LEGACY_HOME") {
+        return vec![PathBuf::from(path), PathBuf::from("/Applications")];
+    }
+    if non_empty_env("CINERECORD_HOME").is_some() {
+        return Vec::new();
+    }
+    env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(PathBuf::from))
+        .into_iter()
+        .collect()
 }
 
 fn non_empty_env(key: &str) -> Option<String> {

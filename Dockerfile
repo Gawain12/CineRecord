@@ -13,22 +13,22 @@ FROM debian:bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl tzdata \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --uid 10001 cinerecord \
-    && mkdir -p /var/lib/cinerecord \
-    && chown -R cinerecord:cinerecord /var/lib/cinerecord
+    && mkdir -p /app/config /app/data
 
 COPY --from=builder /src/target/release/cinerecord-server /usr/local/bin/cinerecord
 
-ENV CINERECORD_HOME=/var/lib/cinerecord \
+# Same folders, port and user as the Python image, so existing volumes keep working
+# (their files are owned by root).
+WORKDIR /app
+ENV CINERECORD_HOME=/app \
     CINERECORD_HOST=0.0.0.0 \
-    CINERECORD_PORT=18000 \
+    CINERECORD_PORT=8000 \
     RUST_LOG=info,tower_http=warn
 
-USER cinerecord
-VOLUME ["/var/lib/cinerecord"]
-EXPOSE 18000
+VOLUME ["/app/config", "/app/data"]
+EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl --fail --silent http://127.0.0.1:18000/api/v2/health || exit 1
+    CMD curl --fail --silent http://127.0.0.1:${CINERECORD_PORT}/api/v2/health || exit 1
 
 ENTRYPOINT ["/usr/local/bin/cinerecord"]

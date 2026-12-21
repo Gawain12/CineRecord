@@ -1,7 +1,7 @@
 //! Optional login gate for deployments reachable from other machines (Docker / NAS).
 //!
 //! Enabled by setting `CINERECORD_PASSWORD` (and optionally `CINERECORD_USERNAME`,
-//! default `cinerecord`). Sessions live in memory, so a restart requires logging in again.
+//! default `cinerecord`), or by a login saved by the Python version. Sessions live in memory, so a restart requires logging in again.
 
 use std::{collections::HashSet, sync::Arc};
 
@@ -27,16 +27,22 @@ pub struct ServerAuth {
 }
 
 impl ServerAuth {
-    pub fn from_env() -> Option<Arc<Self>> {
-        let password = std::env::var("CINERECORD_PASSWORD")
-            .ok()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())?;
-        let username = std::env::var("CINERECORD_USERNAME")
-            .ok()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| "cinerecord".to_string());
+    /// Environment variables win; `legacy` is the login saved by the Python version, kept
+    /// so that upgrading a protected server does not silently open it up.
+    pub fn load(legacy: Option<(String, String)>) -> Option<Arc<Self>> {
+        let text = |key: &str| {
+            std::env::var(key)
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        };
+        let (username, password) = match text("CINERECORD_PASSWORD") {
+            Some(password) => (
+                text("CINERECORD_USERNAME").unwrap_or_else(|| "cinerecord".to_string()),
+                password,
+            ),
+            None => legacy?,
+        };
         Some(Arc::new(Self {
             username,
             password,

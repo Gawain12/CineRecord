@@ -91,7 +91,7 @@ cargo run -p cinerecord-server
 ```bash
 docker compose up -d --build
 ```
-服务将在 `http://127.0.0.1:18000` 运行，持久化配置和数据库文件保存在宿主机的 `./cinerecord-data` 目录。
+服务将在 `http://127.0.0.1:8000` 运行，配置和数据保存在宿主机的 `./config` 与 `./data` 目录，与原 Python 版相同。
 
 > 🔐 部署到局域网 / 公网时，建议设置环境变量 `CINERECORD_PASSWORD`（可选 `CINERECORD_USERNAME`，默认 `cinerecord`）开启登录保护，否则任何能访问端口的人都能读取您的平台凭据。
 
@@ -131,7 +131,7 @@ CineRecord 的默认配置文件、SQLite 数据库以及运行日志保存在�
 | :--- | :--- | :--- |
 | `CINERECORD_HOME` | 系统默认标准路径 | 重定向本地配置、SQLite 数据库及日志的根目录 |
 | `CINERECORD_HOST` | `127.0.0.1` | 服务监听的 IP 地址 |
-| `CINERECORD_PORT` | `18000` | 服务监听的端口号 |
+| `CINERECORD_PORT` | `18000`（Docker 为 `8000`） | 服务监听的端口号 |
 | `CINERECORD_PORTABLE` | `false` | 若设为 `true`，数据直接存储在程序运行目录下，适合便携式 U 盘 |
 | `RUST_LOG` | `info,tower_http=warn` | 控制控制台日志输出级别 |
 
@@ -147,12 +147,23 @@ CineRecord 的默认配置文件、SQLite 数据库以及运行日志保存在�
 
 ---
 
-## ♻️ 从原 Python 版本迁移历史数据
+## ♻️ 从原 Python 版本升级
 
-如果您以前使用过 Python 版本的 CineRecord，无需重新抓取全部数据：
-1. 打开 CineRecord 页面，进入数据中心。
-2. 点击 **「导入旧版 CSV」**。
-3. 系统将自动寻找您以前存放在 `data/` 目录下的 Python 版导出的 CSV 文件（如 `douban_*_wish.csv`、`imdb_*_ratings.csv` 等），一键清洗并迁移导入到 SQLite 数据库中。
+首次启动时会自动读取旧版数据，原文件不会被改动：
+* **账号与 Cookie、登录密码**：来自 `config/config.json`。
+* **影库与豆瓣想看**：来自 `data/` 下的 `*_ratings.csv`、`letterboxd_diary.csv` 和 `douban_*_wish.csv`。同一平台有多个账号的文件时，只导入配置里填写的那个账号。
+
+**Docker** 沿用原来的端口 `8000` 与 `./config`、`./data` 目录，更新代码后重新运行 `docker compose up -d --build` 即可。**桌面版**会从旧程序所在的文件夹读取，请把新程序放在同一位置再打开。
+
+⚠️ 定时任务的存储格式不同，需要在新版中重新添加。
+
+---
+
+## 🔗 相关项目
+
+- [RateYourDouban](https://rydb.gawyn.de)：输入豆瓣 ID，用 AI 生成观影口味报告。
+- [RateMyCinema](https://ryc.gawyn.de)：Letterboxd / IMDb 版本。
+- [CinePersona 影格](https://cinepersona.com)：长期保存观影记录、电影画像和影友匹配。
 
 ---
 

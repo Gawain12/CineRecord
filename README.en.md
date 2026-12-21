@@ -91,7 +91,7 @@ For running on servers or NAS devices:
 ```bash
 docker compose up -d --build
 ```
-The service will be listening on `http://127.0.0.1:18000`. Persistent database and configuration files are stored locally in the `./cinerecord-data` directory.
+The service will be listening on `http://127.0.0.1:8000`. Settings and data are stored in `./config` and `./data`, the same folders as the Python version.
 
 > 🔐 When exposing CineRecord on a LAN or the internet, set `CINERECORD_PASSWORD` (and optionally `CINERECORD_USERNAME`, default `cinerecord`) to require a login — otherwise anyone who can reach the port can read your platform credentials.
 
@@ -131,7 +131,7 @@ Behavior can be customized using the following environment variables:
 | :--- | :--- | :--- |
 | `CINERECORD_HOME` | System Default Path | Overrides the root directory for configuration, databases, and logs. |
 | `CINERECORD_HOST` | `127.0.0.1` | IP address to bind the service to. |
-| `CINERECORD_PORT` | `18000` | Port number to bind the service to. |
+| `CINERECORD_PORT` | `18000` (`8000` in Docker) | Port number to bind the service to. |
 | `CINERECORD_PORTABLE` | `false` | If set to `true`, stores all runtime data in the current working directory (perfect for USB drives). |
 | `RUST_LOG` | `info,tower_http=warn` | Log level for the Rust server console. |
 
@@ -147,12 +147,23 @@ To prevent sync conflicts and data corruption on your target profiles:
 
 ---
 
-## ♻️ Migrating History from Original Python Version
+## ♻️ Upgrading from the Python Version
 
-If you are an existing user of the Python version of CineRecord, you don't need to re-fetch all historical data:
-1. Open CineRecord and go to the Library page.
-2. Click **"Import CSV"**.
-3. The server will search for Python-era exports in `data/` (e.g. `douban_*_wish.csv`, `imdb_*_ratings.csv`) and import them into the SQLite database.
+The first start reads the old data automatically and leaves the original files untouched:
+* **Accounts, cookies and login password** from `config/config.json`.
+* **Library and Douban wishlist** from `*_ratings.csv`, `letterboxd_diary.csv` and `douban_*_wish.csv` in `data/`. If a platform has files for several accounts, only the account in your settings is imported.
+
+**Docker** keeps port `8000` and the `./config` and `./data` folders: update the code and run `docker compose up -d --build` again. The **desktop app** looks in the folder that holds the old program, so put the new one in the same place before opening it.
+
+⚠️ Scheduled tasks are stored differently and have to be added again.
+
+---
+
+## 🔗 Related
+
+- [RateYourDouban](https://rydb.gawyn.de): AI taste report from a Douban ID.
+- [RateMyCinema](https://ryc.gawyn.de): the same for Letterboxd / IMDb exports.
+- [CinePersona](https://cinepersona.com/en): a film diary with taste profiles and taste matching.
 
 ---
 

@@ -5,15 +5,18 @@ services:
       dockerfile: Dockerfile
     container_name: cinerecord
     ports:
-      - "${CINERECORD_PORT:-18000}:18000"
+      - "${CINERECORD_PORT:-8000}:8000"
     volumes:
-      - ./cinerecord-data:/var/lib/cinerecord
+      # Same folders as the Python version: its accounts and library are picked up.
+      - ./config:/app/config
+      - ./data:/app/data
     environment:
       CINERECORD_HOST: 0.0.0.0
-      CINERECORD_PORT: 18000
+      CINERECORD_PORT: 8000
       # Time zone used by scheduled tasks.
       TZ: ${TZ:-Asia/Shanghai}
       # Set to require a login (strongly recommended when reachable from other machines).
       CINERECORD_PASSWORD: ${CINERECORD_PASSWORD:-}
+      CINERECORD_USERNAME: ${CINERECORD_USERNAME:-}
       RUST_LOG: info,tower_http=warn
     restart: unless-stopped

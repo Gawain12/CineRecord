@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="CineRecord"
-VERSION="${CINERECORD_VERSION:-0.1.0}"
+VERSION="${CINERECORD_VERSION:-2.0.0}"
 ARCH="$(uname -m)"
 DIST_DIR="$ROOT_DIR/dist-rust"
 APP_DIR="$DIST_DIR/$APP_NAME.app"
@@ -90,6 +90,8 @@ if [[ -f "$PID_FILE" ]]; then
 fi
 
 export CINERECORD_HOME="$APP_HOME"
+# The Python version kept config/ and data/ next to CineRecord.app.
+export CINERECORD_LEGACY_HOME="$(cd "$CONTENTS_DIR/../.." && pwd)"
 export CINERECORD_HOST="127.0.0.1"
 export CINERECORD_PORT="18000"
 export RUST_LOG="${RUST_LOG:-info,tower_http=warn}"

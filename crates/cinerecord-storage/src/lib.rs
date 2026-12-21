@@ -81,6 +81,56 @@ pub async fn load_or_init_config(paths: &StoragePaths) -> Result<AppConfig> {
     Ok(config)
 }
 
+/// Copies `config/config.json` and `data/*.csv` left by the Python desktop app, which kept
+/// them next to the program, into this version's data folder. Runs only while that folder
+/// has no settings of its own, and leaves the originals untouched.
+pub fn adopt_legacy_home(paths: &StoragePaths, candidates: &[PathBuf]) -> Result<Option<PathBuf>> {
+    let target_config = paths.root.join("config").join("config.json");
+    if paths.config_path.exists() || target_config.exists() {
+        return Ok(None);
+    }
+    let Some(source) = candidates.iter().find(|candidate| {
+        **candidate != paths.root && candidate.join("config").join("config.json").is_file()
+    }) else {
+        return Ok(None);
+    };
+    let target_data = paths.root.join("data");
+    std::fs::create_dir_all(&target_data)?;
+    std::fs::create_dir_all(paths.root.join("config"))?;
+    if let Ok(entries) = std::fs::read_dir(source.join("data")) {
+        for path in entries.flatten().map(|entry| entry.path()) {
+            let Some(name) = path.file_name().filter(|_| {
+                path.is_file() && path.extension().is_some_and(|extension| extension == "csv")
+            }) else {
+                continue;
+            };
+            let target = target_data.join(name);
+            if !target.exists() {
+                std::fs::copy(&path, target)?;
+            }
+        }
+    }
+    // Last, so an interrupted copy is retried on the next start.
+    std::fs::copy(source.join("config").join("config.json"), target_config)?;
+    Ok(Some(source.clone()))
+}
+
+/// Login set in the Python version's settings page (`server_username`, `server_password`).
+pub fn legacy_server_login(paths: &StoragePaths) -> Option<(String, String)> {
+    let content = std::fs::read_to_string(paths.root.join("config").join("config.json")).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&content).ok()?;
+    let text = |key: &str| {
+        value
+            .get(key)
+            .and_then(|item| item.as_str())
+            .map(|item| item.trim().to_string())
+            .filter(|item| !item.is_empty())
+    };
+    let password = text("server_password")?;
+    let username = text("server_username").unwrap_or_else(|| "cinerecord".to_string());
+    Some((username, password))
+}
+
 pub async fn save_config(paths: &StoragePaths, config: &AppConfig) -> Result<()> {
     let content = toml::to_string_pretty(config)?;
     fs::write(&paths.config_path, content).await?;
@@ -516,4 +566,40 @@ async fn hydrate_legacy_platform_auth(paths: &StoragePaths, config: &mut AppConf
         save_config(paths, config).await?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adopts_old_desktop_folder_once_and_reads_its_login() {
+        let base = std::env::temp_dir().join(format!("cinerecord-adopt-{}", uuid::Uuid::new_v4()));
+        let old = base.join("old");
+        std::fs::create_dir_all(old.join("config")).unwrap();
+        std::fs::create_dir_all(old.join("data")).unwrap();
+        std::fs::write(
+            old.join("config/config.json"),
+            r#"{"server_password":" pw ","server_username":""}"#,
+        )
+        .unwrap();
+        std::fs::write(old.join("data/douban_me_ratings.csv"), "Title\nA\n").unwrap();
+        std::fs::write(old.join("data/scheduler.db"), "x").unwrap();
+        let paths = StoragePaths::from_repo_root(base.join("new"));
+
+        let candidates = [base.join("missing"), old.clone()];
+        assert_eq!(
+            adopt_legacy_home(&paths, &candidates).unwrap(),
+            Some(old.clone())
+        );
+        assert!(paths.root.join("data/douban_me_ratings.csv").exists());
+        assert!(!paths.root.join("data/scheduler.db").exists());
+        assert!(old.join("config/config.json").exists());
+        assert_eq!(
+            legacy_server_login(&paths),
+            Some(("cinerecord".to_string(), "pw".to_string()))
+        );
+        assert_eq!(adopt_legacy_home(&paths, &candidates).unwrap(), None);
+        std::fs::remove_dir_all(base).ok();
+    }
 }
