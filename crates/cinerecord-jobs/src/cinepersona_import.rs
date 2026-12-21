@@ -8,12 +8,10 @@ use std::{
 
 use anyhow::{Result, bail};
 use chrono::{Local, Utc};
-use cinerecord_core::{
-    AppConfig, AppEvent, MovieRecord, TaskStatus, UnifiedMediaItem, WishlistRecord,
-};
+use cinerecord_core::{AppConfig, AppEvent, TaskStatus, UnifiedMediaItem, WishlistRecord};
 use cinerecord_platforms::{
-    CinePersonaActivity, PushStatus, count_cinepersona_movies, fetch_cinepersona_movies,
-    fetch_cinepersona_wishlist, push_cinepersona_items,
+    CinePersonaActivity, ImportOutcome, PushStatus, fetch_cinepersona_import_outcome,
+    fetch_cinepersona_movies, fetch_cinepersona_wishlist, push_cinepersona_items,
 };
 use cinerecord_storage::{
     aggregate_library_records, aggregate_wishlist_records, list_cinepersona_pushes,
@@ -29,6 +27,9 @@ use crate::{emit_event, emit_log};
 
 /// Retry a record CinePersona never matched only this often, so it can't eat the daily quota.
 const RETRY_UNMATCHED_DAYS: i64 = 7;
+
+/// How long to wait for CinePersona without seeing any progress.
+const MAX_IDLE: Duration = Duration::from_secs(600);
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -73,7 +74,7 @@ async fn refresh_remote(
     pool: &SqlitePool,
     events: &Sender<AppEvent>,
     config: &AppConfig,
-) -> Result<(Remote, Vec<MovieRecord>)> {
+) -> Result<Remote> {
     let (_, library) = fetch_cinepersona_movies(&config.cinepersona).await?;
     replace_library_items(pool, "cinepersona", &library).await?;
     // Keys issued by device sign-in can't read the wishlist; importing still works.
@@ -124,7 +125,7 @@ async fn refresh_remote(
             record.year,
         ));
     }
-    Ok((Remote { watched, wished }, library))
+    Ok(Remote { watched, wished })
 }
 
 fn is_tv(item: &UnifiedMediaItem) -> bool {
@@ -227,26 +228,42 @@ async fn collect_pending(pool: &SqlitePool, remote: &Remote) -> Result<(Vec<Pend
     Ok((pending, unmatched))
 }
 
-/// CinePersona stores records in the background: wait until the count stops growing.
-async fn wait_until_processed(config: &AppConfig, before: usize, poll: Duration) {
-    let mut last = before as u64;
-    let mut unchanged = 0;
-    for _ in 0..18 {
+/// Wait for CinePersona to process what was sent; imports run there at low priority. Gives
+/// up after ten minutes without progress, returning what has been processed so far.
+async fn wait_until_processed(
+    config: &AppConfig,
+    job_ids: &[String],
+    submitted: usize,
+    poll: Duration,
+    log: impl Fn(String),
+) -> Result<ImportOutcome> {
+    let mut outcome = ImportOutcome::default();
+    let mut idle = Duration::ZERO;
+    let mut errors = 0;
+    while outcome.processed < submitted && idle < MAX_IDLE {
         tokio::time::sleep(poll).await;
-        let Ok(count) = count_cinepersona_movies(&config.cinepersona).await else {
-            return;
-        };
-        if count == last {
-            unchanged += 1;
-            // Allow a slow start before anything has been stored.
-            if unchanged >= if count > before as u64 { 3 } else { 6 } {
-                return;
+        idle += poll;
+        match fetch_cinepersona_import_outcome(&config.cinepersona, job_ids).await {
+            Ok(latest) => {
+                errors = 0;
+                if latest.processed > outcome.processed {
+                    idle = Duration::ZERO;
+                    log(format!(
+                        "CinePersona 已处理 {}/{submitted}",
+                        latest.processed
+                    ));
+                }
+                outcome = latest;
             }
-        } else {
-            unchanged = 0;
-            last = count;
+            Err(error) => {
+                errors += 1;
+                if errors >= 5 {
+                    return Err(error);
+                }
+            }
         }
     }
+    Ok(outcome)
 }
 
 /// Run one import. `poll` is how often to check whether CinePersona has finished processing.
@@ -300,13 +317,14 @@ async fn import(
     .await?;
     log("正在对比 CinePersona 已有的记录…".to_string());
 
-    let (remote, before) = refresh_remote(pool, events, config).await?;
+    let remote = refresh_remote(pool, events, config).await?;
     let (pending, already_unmatched) = collect_pending(pool, &remote).await?;
     if pending.is_empty() {
         let mut message = "CinePersona 已是最新，没有需要导入的记录".to_string();
         if already_unmatched > 0 {
-            message +=
-                &format!("（另有 {already_unmatched} 部之前提交过，CinePersona 没有匹配上）");
+            message += &format!(
+                "（另有 {already_unmatched} 部已提交过，但不在 CinePersona 的电影列表里，可能被归为剧集或没匹配上）"
+            );
         }
         return Ok(json!({ "submitted": 0, "unmatched": already_unmatched, "message": message }));
     }
@@ -314,7 +332,7 @@ async fn import(
     let total = pending.len();
     log(format!("需要导入 {total} 条记录"));
     let payloads = pending.iter().map(to_payload).collect::<Vec<_>>();
-    let report = push_cinepersona_items(&config.cinepersona, &payloads, |range, status| {
+    let report = push_cinepersona_items(&config.cinepersona, &payloads, true, |range, status| {
         let label = match status {
             PushStatus::Submitted => format!("已提交 {}/{total}", range.end),
             PushStatus::Failed(reason) => format!(
@@ -354,33 +372,31 @@ async fn import(
     set_cinepersona_resume(pool, resume_at).await?;
 
     let mut parts = Vec::new();
-    let mut waiting_titles = Vec::new();
-    let mut confirmed = 0;
+    let mut outcome = ImportOutcome::default();
     if !submitted.is_empty() {
-        log("已提交，等待 CinePersona 匹配影片…".to_string());
-        wait_until_processed(config, before.len(), poll).await;
-        let (remote, _) = refresh_remote(pool, events, config).await?;
-        let (tv, films): (Vec<&Pending>, Vec<&Pending>) = submitted
-            .iter()
-            .copied()
-            .partition(|pending| is_tv(&pending.item));
-        for pending in &films {
-            if remote.has(&pending.item, pending.watched) {
-                confirmed += 1;
-            } else {
-                waiting_titles.push(pending.item.title.clone());
+        log("已提交，等待 CinePersona 匹配…".to_string());
+        match wait_until_processed(config, &report.job_ids, submitted.len(), poll, &log).await {
+            Ok(result) => {
+                outcome = result;
+                parts.push(format!("已导入 {} 条", outcome.stored));
+                if !outcome.unmatched.is_empty() {
+                    parts.push(format!("{} 条没匹配上", outcome.unmatched.len()));
+                }
+                let waiting = submitted.len().saturating_sub(outcome.processed);
+                if waiting > 0 {
+                    parts.push(format!("{waiting} 条 CinePersona 还在处理"));
+                }
+            }
+            Err(error) => {
+                log(format!("⚠️ 查询导入结果失败：{error}"));
+                parts.push(format!("已提交 {} 条，暂时查不到处理结果", submitted.len()));
             }
         }
-        parts.push(format!("已导入 {confirmed} 部电影（含想看）"));
-        if !waiting_titles.is_empty() {
-            parts.push(format!("{} 部还在处理或没匹配上", waiting_titles.len()));
-        }
-        if !tv.is_empty() {
-            parts.push(format!("另提交 {} 部剧集", tv.len()));
-        }
+        refresh_remote(pool, events, config).await?;
     }
+    let failed = failed + outcome.failed;
     if failed > 0 {
-        parts.push(format!("{failed} 条提交失败"));
+        parts.push(format!("{failed} 条失败"));
     }
     if let Some(resume_at) = resume_at {
         parts.push(format!(
@@ -388,16 +404,17 @@ async fn import(
             resume_at.with_timezone(&Local).format("%m-%d %H:%M")
         ));
     }
-    if !waiting_titles.is_empty() {
-        let shown = waiting_titles
+    if !outcome.unmatched.is_empty() {
+        let shown = outcome
+            .unmatched
             .iter()
             .take(20)
             .cloned()
             .collect::<Vec<_>>()
             .join("、");
         log(format!(
-            "还没匹配上：{shown}{}",
-            if waiting_titles.len() > 20 {
+            "没匹配上：{shown}{}",
+            if outcome.unmatched.len() > 20 {
                 " 等"
             } else {
                 ""
@@ -410,8 +427,8 @@ async fn import(
     Ok(json!({
         "total": total,
         "submitted": submitted.len(),
-        "confirmed": confirmed,
-        "unmatched": waiting_titles.len(),
+        "confirmed": outcome.stored,
+        "unmatched": outcome.unmatched.len(),
         "failed": failed,
         "remaining": remaining,
         "resume_at": resume_at,

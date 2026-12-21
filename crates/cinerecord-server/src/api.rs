@@ -20,9 +20,9 @@ use cinerecord_jobs::{
 };
 use cinerecord_platforms::{
     DEFAULT_CINEPERSONA_URL, complete_tmdb_auth, fetch_platform as fetch_platform_records,
-    fetch_platform_wishlist as fetch_platform_wishlist_records, poll_trakt_device_auth,
-    refresh_trakt_access_token, start_tmdb_auth, start_trakt_device_auth, sync_cookiecloud,
-    test_cinepersona, validate_cookie_platform,
+    fetch_platform_wishlist as fetch_platform_wishlist_records, poll_cinepersona_login,
+    poll_trakt_device_auth, refresh_trakt_access_token, start_cinepersona_login, start_tmdb_auth,
+    start_trakt_device_auth, sync_cookiecloud, test_cinepersona, validate_cookie_platform,
 };
 use cinerecord_storage::{
     FriendBackup, clear_cinepersona_pushes, count_library_groups, count_library_items,
@@ -73,6 +73,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/v2/cookiecloud/sync", post(sync_cookiecloud_handler))
         .route("/api/v2/cinepersona/test", post(test_cinepersona_handler))
         .route("/api/v2/cinepersona/sync", post(sync_cinepersona_handler))
+        .route(
+            "/api/v2/cinepersona/login",
+            post(start_cinepersona_login_handler),
+        )
+        .route(
+            "/api/v2/cinepersona/login/poll",
+            post(poll_cinepersona_login_handler),
+        )
         .route(
             "/api/v2/platforms/media_server/test",
             post(test_media_server_connection),
@@ -591,18 +599,83 @@ struct CinePersonaTestRequest {
     api_key: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct CinePersonaLoginRequest {
+    base_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CinePersonaLoginPollRequest {
+    base_url: String,
+    device_code: String,
+}
+
+/// Start a browser sign-in, so users don't have to create and copy an API key.
+async fn start_cinepersona_login_handler(
+    Json(payload): Json<CinePersonaLoginRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let base_url = payload
+        .base_url
+        .map(|url| url.trim().trim_end_matches('/').to_string())
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| DEFAULT_CINEPERSONA_URL.to_string());
+    let login = start_cinepersona_login(&base_url).await?;
+    let url = login["verificationUrlComplete"].as_str().unwrap_or("");
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err(ApiError::BadRequest(
+            "CinePersona 没有返回授权地址，请检查 URL".to_string(),
+        ));
+    }
+    Ok(Json(json!({
+        "base_url": base_url,
+        "device_code": login["deviceCode"],
+        "user_code": login["userCode"],
+        "url": url,
+        "expires_in": login["expiresIn"].as_u64().unwrap_or(900),
+        "interval": login["interval"].as_u64().unwrap_or(3),
+    })))
+}
+
+async fn poll_cinepersona_login_handler(
+    State(state): State<AppState>,
+    Json(payload): Json<CinePersonaLoginPollRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let reply = poll_cinepersona_login(&payload.base_url, &payload.device_code).await?;
+    let status = reply["status"].as_str().unwrap_or("error");
+    if status != "approved" {
+        return Ok(Json(json!({ "status": status })));
+    }
+    let username = connect_cinepersona(
+        &state,
+        Some(payload.base_url),
+        reply["apiKey"].as_str().map(ToOwned::to_owned),
+    )
+    .await?;
+    Ok(Json(json!({ "status": status, "username": username })))
+}
+
 async fn test_cinepersona_handler(
     State(state): State<AppState>,
     Json(payload): Json<CinePersonaTestRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let username = connect_cinepersona(&state, payload.base_url, payload.api_key).await?;
+    Ok(Json(json!({ "ok": true, "username": username })))
+}
+
+/// Check the connection and save it. Missing values keep the stored ones.
+async fn connect_cinepersona(
+    state: &AppState,
+    base_url: Option<String>,
+    api_key: Option<String>,
+) -> Result<String, ApiError> {
     let mut config = state.config.read().await.clone();
     let filled = |value: Option<String>| value.filter(|value| !value.trim().is_empty());
     let previous_key = config.cinepersona.api_key.clone();
-    config.cinepersona.base_url = filled(payload.base_url)
+    config.cinepersona.base_url = filled(base_url)
         .or(config.cinepersona.base_url)
         .or_else(|| Some(DEFAULT_CINEPERSONA_URL.to_string()))
         .map(|url| url.trim().trim_end_matches('/').to_string());
-    config.cinepersona.api_key = filled(payload.api_key)
+    config.cinepersona.api_key = filled(api_key)
         .or(config.cinepersona.api_key)
         .map(|key| key.trim().to_string());
     if config.cinepersona.api_key.is_none() {
@@ -637,7 +710,7 @@ async fn test_cinepersona_handler(
     )
     .await?;
 
-    Ok(Json(json!({ "ok": true, "username": username })))
+    Ok(username)
 }
 
 async fn sync_cinepersona_handler(

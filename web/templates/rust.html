@@ -3410,7 +3410,7 @@
                                 <span class="status-badge disconnected" id="settings-badge-cinepersona">● 未连接</span>
                             </div>
                             <div class="profile-state">
-                                <p class="prompt-text" id="cinepersona-card-status">填好 API Key 后，可以把本地所有平台的记录一次导入 CinePersona。</p>
+                                <p class="prompt-text" id="cinepersona-card-status">登录授权后，可以把本地所有平台的记录一次导入 CinePersona。</p>
                                 <div class="account-profile-panel compact" id="profile-panel-cinepersona" style="display:none; padding: 12px; margin-top: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-color); border-radius: 6px;">
                                     <div class="account-profile-row" style="display: flex; align-items: center; justify-content: space-between;">
                                         <div>
@@ -3427,8 +3427,10 @@
                                     </div>
                                 </div>
                             </div>
+                            <p id="cinepersona-login-hint" style="margin: 0; padding: 10px 16px; font-size: 0.85rem;" hidden></p>
                             <div class="card-actions">
                                 <button class="btn btn-primary" id="import-cinepersona-btn" hidden>📤 导入到 CinePersona</button>
+                                <button class="btn btn-secondary" id="connect-cinepersona-btn">🔗 登录授权</button>
                                 <button class="btn btn-secondary" id="test-cinepersona-btn">🔌 测试并保存连接</button>
                                 <button class="btn btn-outline rust-logout-btn" data-platform="cinepersona">🚪 退出连接</button>
                             </div>

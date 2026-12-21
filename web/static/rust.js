@@ -2227,7 +2227,7 @@ function populateConfig(config) {
             cpBadge.textContent = "● 未连接";
             cpBadge.className = "status-badge disconnected";
         }
-        if (cpCardStatus) cpCardStatus.textContent = "填好 API Key 后，可以把本地所有平台的记录一次导入 CinePersona。";
+        if (cpCardStatus) cpCardStatus.textContent = "登录授权后，可以把本地所有平台的记录一次导入 CinePersona。";
         if (cpProfilePanel) cpProfilePanel.style.display = "none";
         if (cpOnboardingPanel) cpOnboardingPanel.style.display = "block";
     }
@@ -3139,6 +3139,58 @@ async function logoutMediaServer() {
 }
 
 
+async function connectCinePersona() {
+    const isEn = window.i18n?.currentLang === "en";
+    const hint = document.getElementById("cinepersona-login-hint");
+    // Opened before the request: browsers block windows opened later than the click.
+    const page = window.open("", "_blank");
+    if (page) page.opener = null;
+    let opened = false;
+    try {
+        const login = await api("/cinepersona/login", {
+            method: "POST",
+            body: JSON.stringify({
+                base_url: document.getElementById("cinepersona-base-url").value.trim(),
+            }),
+        });
+        if (page) page.location.href = login.url;
+        opened = true;
+        const link = document.createElement("a");
+        link.href = login.url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        link.style.color = "var(--accent)";
+        link.textContent = isEn ? "open the page" : "打开授权页";
+        hint.replaceChildren(
+            isEn ? `Confirm code ${login.user_code} in the new tab, or ` : `请在新页面确认验证码 ${login.user_code}，没有弹出就点这里`,
+            isEn ? link : " ",
+            isEn ? "." : link,
+        );
+        hint.hidden = false;
+        setActionStatus(isEn ? "Waiting for approval..." : "等待你在网页上确认授权...", "loading", { persist: true });
+
+        const deadline = Date.now() + login.expires_in * 1000;
+        while (Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, login.interval * 1000));
+            const result = await api("/cinepersona/login/poll", {
+                method: "POST",
+                body: JSON.stringify({ base_url: login.base_url, device_code: login.device_code }),
+            });
+            if (result.status === "pending") continue;
+            if (result.status !== "approved") break;
+            await Promise.all([loadConfig(), loadOverview()]);
+            setActionStatus(isEn ? `Connected to CinePersona as ${result.username}` : `CinePersona 已连接：${result.username}`, "success");
+            return;
+        }
+        throw new Error(isEn ? "The code expired. Please try again." : "授权已过期，请重新点击登录授权");
+    } catch (error) {
+        if (page && !opened) page.close();
+        throw error;
+    } finally {
+        hint.hidden = true;
+    }
+}
+
 async function syncToCinePersona() {
     const isEn = window.i18n?.currentLang === "en";
     const question = isEn
@@ -3495,6 +3547,13 @@ function bindEvents() {
         const button = event.currentTarget;
         setButtonBusy(button, true, "启动中...");
         syncToCinePersona()
+            .catch(handleError)
+            .finally(() => setButtonBusy(button, false));
+    });
+    bindClick("connect-cinepersona-btn", (event) => {
+        const button = event.currentTarget;
+        setButtonBusy(button, true, "等待确认...");
+        connectCinePersona()
             .catch(handleError)
             .finally(() => setButtonBusy(button, false));
     });

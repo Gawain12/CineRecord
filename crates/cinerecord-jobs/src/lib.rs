@@ -937,7 +937,7 @@ async fn run_cinepersona_sync_task(
             "CinePersona 今日额度已用完，请明天再同步".to_string(),
         ),
     };
-    let report = push_cinepersona_items(&config.cinepersona, &payloads, |range, status| {
+    let report = push_cinepersona_items(&config.cinepersona, &payloads, false, |range, status| {
         let (status, reason) = describe(status);
         for index in range {
             emit_event(

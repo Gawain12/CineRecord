@@ -13,6 +13,7 @@ pub const DEFAULT_CINEPERSONA_URL: &str = "https://cinepersona.com";
 /// Open API limits: 100 items per write or page, and no offsets above 5000.
 const BATCH_SIZE: usize = 100;
 const MAX_OFFSET: usize = 5000;
+const MAX_JOB_IDS: usize = 50;
 /// Wait out a per-minute limit, but give up on hourly or daily quotas.
 const MAX_RATE_WAIT_SECS: u64 = 90;
 
@@ -25,6 +26,8 @@ struct CinePersonaClient {
 struct ApiReply {
     status: StatusCode,
     retry_after: Option<u64>,
+    /// Items that still fit into today's quota, when that is what rejected the request.
+    items_left: Option<usize>,
     body: Value,
 }
 
@@ -95,6 +98,15 @@ impl CinePersonaClient {
                 .get("retry-after")
                 .and_then(|value| value.to_str().ok())
                 .and_then(|value| value.parse::<u64>().ok());
+            let header = |name: &str| {
+                response
+                    .headers()
+                    .get(name)
+                    .and_then(|value| value.to_str().ok())
+            };
+            let items_left = header("x-ratelimit-window")
+                .filter(|window| *window == "24h")
+                .and_then(|_| header("x-ratelimit-remaining")?.parse::<usize>().ok());
             if status == StatusCode::TOO_MANY_REQUESTS && attempt < 4 {
                 if let Some(wait) = retry_after.filter(|wait| *wait <= MAX_RATE_WAIT_SECS) {
                     tokio::time::sleep(Duration::from_secs(wait)).await;
@@ -105,6 +117,7 @@ impl CinePersonaClient {
             return Ok(ApiReply {
                 status,
                 retry_after,
+                items_left,
                 body,
             });
         }
@@ -348,14 +361,79 @@ pub async fn fetch_cinepersona_wishlist(
     ))
 }
 
-/// Number of watched records on the server.
-pub async fn count_cinepersona_movies(config: &CinePersonaConfig) -> Result<u64> {
-    let page = CinePersonaClient::new(config)?
-        .list_page("/library", 1, 0, None)
-        .await?;
-    page.pointer("/paging/total")
-        .and_then(|value| value.as_u64())
-        .context("CinePersona 返回的数据缺少总数")
+/// A pending browser sign-in: the user approves `userCode` on the verification page.
+pub async fn start_cinepersona_login(base_url: &str) -> Result<Value> {
+    device_request(base_url, "code", json!({ "clientName": "CineRecord" })).await
+}
+
+/// Returns the reply with its `status`; `approved` carries the new `apiKey`, only once.
+pub async fn poll_cinepersona_login(base_url: &str, device_code: &str) -> Result<Value> {
+    device_request(base_url, "poll", json!({ "deviceCode": device_code })).await
+}
+
+async fn device_request(base_url: &str, step: &str, body: Value) -> Result<Value> {
+    let response = Client::builder()
+        .user_agent("CineRecord/2.0")
+        .timeout(Duration::from_secs(30))
+        .build()?
+        .post(format!(
+            "{}/open/v1/device/{step}",
+            base_url.trim().trim_end_matches('/')
+        ))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|error| anyhow!("无法访问 CinePersona：{}", error.without_url()))?;
+    let status = response.status();
+    let body: Value = response.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        let detail = body["error"].as_str().unwrap_or("");
+        bail!("CinePersona 授权失败：HTTP {status} {detail}");
+    }
+    Ok(body)
+}
+
+/// What CinePersona did with submitted records.
+#[derive(Debug, Default)]
+pub struct ImportOutcome {
+    /// Records whose batch has been fully processed.
+    pub processed: usize,
+    pub stored: usize,
+    pub failed: usize,
+    pub unmatched: Vec<String>,
+}
+
+pub async fn fetch_cinepersona_import_outcome(
+    config: &CinePersonaConfig,
+    job_ids: &[String],
+) -> Result<ImportOutcome> {
+    let client = CinePersonaClient::new(config)?;
+    let mut outcome = ImportOutcome::default();
+    for ids in job_ids.chunks(MAX_JOB_IDS) {
+        let reply = client
+            .request(Method::GET, "/sync/jobs", &[("ids", ids.join(","))], None)
+            .await?;
+        if !reply.status.is_success() {
+            bail!(reply.error());
+        }
+        for job in reply.body["jobs"].as_array().into_iter().flatten() {
+            if !matches!(job["status"].as_str(), Some("succeeded" | "failed")) {
+                continue;
+            }
+            let count = |key: &str| job[key].as_u64().unwrap_or(0) as usize;
+            outcome.processed += count("itemCount");
+            outcome.stored += count("stored");
+            outcome.failed += count("failed");
+            outcome.unmatched.extend(
+                job["unmatchedItems"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|item| item["title"].as_str().map(ToOwned::to_owned)),
+            );
+        }
+    }
+    Ok(outcome)
 }
 
 /// One record to send to CinePersona.
@@ -440,31 +518,55 @@ pub enum PushStatus {
 
 pub struct PushReport {
     pub statuses: Vec<PushStatus>,
+    /// Ids to look up with [`fetch_cinepersona_import_outcome`].
+    pub job_ids: Vec<String>,
     /// Seconds until the quota resets, when it ran out.
     pub retry_after: Option<u64>,
 }
 
-/// Send items in batches the server accepts. `on_batch` runs after each batch.
+/// Send items in batches the server accepts. `on_batch` runs after each batch. `bulk` marks
+/// a whole-library import, which the server handles at low priority.
 pub async fn push_cinepersona_items(
     config: &CinePersonaConfig,
     items: &[Value],
+    bulk: bool,
     mut on_batch: impl FnMut(Range<usize>, &PushStatus),
 ) -> Result<PushReport> {
     let client = CinePersonaClient::new(config)?;
     let mut statuses = Vec::with_capacity(items.len());
-    for chunk in items.chunks(BATCH_SIZE) {
-        let range = statuses.len()..statuses.len() + chunk.len();
-        let body = json!({ "items": chunk, "options": { "strict": false } });
+    let mut job_ids = Vec::new();
+    let mut batch_size = BATCH_SIZE;
+    while statuses.len() < items.len() {
+        let range = statuses.len()..(statuses.len() + batch_size).min(items.len());
+        let body = json!({
+            "items": &items[range.clone()],
+            "options": { "strict": false, "bulk": bulk },
+        });
         let status = match client
             .request(Method::POST, "/sync", &[], Some(&body))
             .await
         {
-            Ok(reply) if reply.status.is_success() => PushStatus::Submitted,
+            Ok(reply) if reply.status.is_success() => {
+                job_ids.extend(
+                    reply.body["jobs"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|job| job["taskId"].as_str().map(ToOwned::to_owned)),
+                );
+                PushStatus::Submitted
+            }
             Ok(reply) if reply.status == StatusCode::TOO_MANY_REQUESTS => {
+                // Use up what is left of the quota before stopping.
+                if let Some(left) = reply.items_left.filter(|n| (1..range.len()).contains(n)) {
+                    batch_size = left;
+                    continue;
+                }
                 on_batch(range, &PushStatus::Deferred);
                 statuses.resize(items.len(), PushStatus::Deferred);
                 return Ok(PushReport {
                     statuses,
+                    job_ids,
                     retry_after: Some(reply.retry_after.unwrap_or(3600)),
                 });
             }
@@ -485,6 +587,7 @@ pub async fn push_cinepersona_items(
     }
     Ok(PushReport {
         statuses,
+        job_ids,
         retry_after: None,
     })
 }
@@ -591,7 +694,7 @@ mod tests {
         ])
         .await;
         let items = (0..450).map(|n| json!({ "n": n })).collect::<Vec<_>>();
-        let report = push_cinepersona_items(&config, &items, |_, _| {})
+        let report = push_cinepersona_items(&config, &items, true, |_, _| {})
             .await
             .unwrap();
         assert_eq!(report.retry_after, Some(7200));
@@ -606,10 +709,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn push_uses_up_the_rest_of_the_quota_and_reports_jobs() {
+        let quota = |left: &str| {
+            let headers = format!(
+                "retry-after: 7200\r\nx-ratelimit-window: 24h\r\nx-ratelimit-remaining: {left}\r\n"
+            );
+            (429, &*Box::leak(headers.into_boxed_str()), "{}".to_string())
+        };
+        let accepted = (202, "", r#"{"jobs":[{"taskId":"j1"}]}"#.to_string());
+        let (config, server) = serve(vec![quota("30"), accepted, quota("0")]).await;
+        let items = vec![json!({}); 150];
+        let report = push_cinepersona_items(&config, &items, true, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(report.job_ids, ["j1"]);
+        assert_eq!(report.statuses[29], PushStatus::Submitted);
+        assert_eq!(report.statuses[30], PushStatus::Deferred);
+        let requests = server.await.unwrap();
+        assert_eq!(requests[1].1["items"].as_array().unwrap().len(), 30);
+        assert_eq!(requests[1].1["options"]["bulk"], true);
+    }
+
+    #[tokio::test]
+    async fn outcome_counts_only_finished_jobs() {
+        let body = json!({ "jobs": [
+            { "status": "succeeded", "itemCount": 3, "stored": 2, "unmatched": 1, "failed": 0,
+              "unmatchedItems": [{ "title": "某剧", "year": 2020 }] },
+            { "status": "processing", "itemCount": 5, "stored": 0 }
+        ]});
+        let (config, _server) = serve(vec![(200, "", body.to_string())]).await;
+        let outcome = fetch_cinepersona_import_outcome(&config, &["a".into(), "b".into()])
+            .await
+            .unwrap();
+        assert_eq!((outcome.processed, outcome.stored), (3, 2));
+        assert_eq!(outcome.unmatched, ["某剧"]);
+    }
+
+    #[tokio::test]
     async fn invalid_key_stops_the_push() {
         let (config, _server) = serve(vec![(401, "", "{}".into())]).await;
         assert!(
-            push_cinepersona_items(&config, &[json!({})], |_, _| {})
+            push_cinepersona_items(&config, &[json!({})], false, |_, _| {})
                 .await
                 .is_err()
         );
