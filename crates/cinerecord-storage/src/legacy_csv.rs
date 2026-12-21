@@ -30,7 +30,7 @@ pub async fn import_legacy_csv(
 ) -> Result<LibrarySnapshot> {
     let csv_path = find_legacy_csv_path(paths, platform, config)
         .await?
-        .with_context(|| format!("no legacy CSV found for platform {platform}"))?;
+        .with_context(|| format!("没有找到 {platform} 的旧版 CSV 文件"))?;
     let platform_name = platform.to_string();
     let items = tokio::task::spawn_blocking(move || parse_legacy_csv(&csv_path, &platform_name))
         .await

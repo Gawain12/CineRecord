@@ -11,7 +11,7 @@ RUN cargo build --locked --release -p cinerecord-server
 FROM debian:bookworm-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get install -y --no-install-recommends ca-certificates curl tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 cinerecord \
     && mkdir -p /var/lib/cinerecord \

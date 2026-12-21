@@ -226,6 +226,9 @@ pub struct UnifiedMediaItem {
     pub genres: Option<String>,
     pub country: Option<String>,
     pub duration: Option<String>,
+    /// Titles used by each platform, for search only.
+    #[serde(skip)]
+    pub search_titles: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -313,6 +316,11 @@ pub struct SyncPreviewRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncPreviewItem {
+    /// Stable id of the source record, used to select items (a target id may not exist yet).
+    #[serde(default)]
+    pub selection_key: String,
+    #[serde(default)]
+    pub source_rated_at: Option<DateTime<Utc>>,
     pub title: String,
     pub year: Option<i32>,
     pub source_platform: String,
@@ -484,6 +492,9 @@ pub struct PlatformDiffItem {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlatformDiffResult {
+    /// Items left after the category and search filters, before paging.
+    #[serde(default)]
+    pub filtered_count: usize,
     pub source_platform: String,
     pub target_platform: String,
     pub total_source: usize,

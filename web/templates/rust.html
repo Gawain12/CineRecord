@@ -2432,6 +2432,68 @@
             flex-shrink: 0 !important;
         }
 
+        .diff-item-poster.poster-fallback[hidden],
+        .platform-full-card .card-actions .btn[hidden] {
+            display: none !important;
+        }
+
+        .account-profile-row {
+            flex-wrap: wrap !important;
+        }
+
+        .account-profile-row > div {
+            flex: 1 1 110px;
+            min-width: 0;
+        }
+
+        body.light-mode input[type="text"],
+        body.light-mode input[type="password"],
+        body.light-mode input[type="url"],
+        body.light-mode input[type="email"],
+        body.light-mode input[type="number"],
+        body.light-mode input[type="search"],
+        body.light-mode textarea,
+        body.light-mode select {
+            background: #ffffff !important;
+        }
+
+        body.light-mode .legacy-scheduled-body .scheduled-tabs {
+            background: #f7f7fa;
+        }
+
+        @media (max-width: 768px) {
+            .movie-item {
+                flex-direction: row !important;
+                align-items: flex-start !important;
+                height: auto !important;
+                max-height: none !important;
+            }
+
+            .movie-info {
+                height: auto !important;
+            }
+
+            .movie-bottom-row,
+            .wishlist-actions-right {
+                flex-wrap: wrap !important;
+                min-width: 0 !important;
+            }
+
+            .movie-title-row {
+                flex-wrap: wrap !important;
+                gap: 6px !important;
+            }
+
+            .platform-badges-inline {
+                flex-wrap: wrap !important;
+                flex-shrink: 1 !important;
+            }
+
+            .account-stats-row {
+                grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+            }
+        }
+
         .diff-item-info {
             display: flex;
             flex-direction: column;
@@ -2660,8 +2722,8 @@
                         <div class="dashboard-card">
                             <h3>快速操作</h3>
                             <div class="dashboard-actions">
-                                <button class="btn btn-primary rust-open-tab-btn" data-tab="data">🔄 刷新影片库</button>
-                                <button class="btn btn-secondary rust-open-tab-btn" data-tab="wishlist">✨ 刷新想看</button>
+                                <button class="btn btn-primary rust-open-tab-btn" data-tab="data">📊 查看影片库</button>
+                                <button class="btn btn-secondary rust-open-tab-btn" data-tab="wishlist">✨ 查看想看</button>
                                 <button class="btn btn-outline rust-open-tab-btn" data-tab="settings">⚙️ 设置与备份</button>
                             </div>
                             <p class="rust-compact-note" id="health-status">检测中...</p>
@@ -2669,7 +2731,8 @@
 	                        <div class="dashboard-card">
                             <h3>使用指引</h3>
                             <div class="dashboard-hints">
-                                <p>📊 在「数据」查看评分库与同步工具</p>
+                                <p>🔑 第一次使用：先在「设置」连接豆瓣、IMDb 等平台</p>
+                                <p>📊 在「数据」更新并查看评分库</p>
                                 <p>✨ 在「想看」聚合多平台片单</p>
                                 <p>⚙️ 在「设置」管理账户、备份与下载站点</p>
                             </div>
@@ -2795,7 +2858,7 @@
                         </div>
 
                         <div class="diff-actions">
-                            <button class="btn btn-primary btn-sm" id="diff-sync-selected-btn">⚡ 前往同步中心快速执行</button>
+                            <button class="btn btn-primary btn-sm" id="diff-sync-selected-btn">🔍 去同步页预览这些条目</button>
                         </div>
                     </div>
 
@@ -2835,7 +2898,7 @@
                                                     <option value="imdb">⭐ IMDb</option>
                                                     <option value="trakt">🎯 Trakt</option>
                                                     <option value="tmdb">🎬 TMDB</option>
-                                                    <option value="cinepersona">🎨 CinePersona</option>
+                                                    <option value="letterboxd">🟠 Letterboxd</option>
                                                 </select>
                                             </div>
                                             <div class="legacy-sync-arrow">➔</div>
@@ -2961,8 +3024,8 @@
                                                         <option value="tmdb">TMDB</option>
                                                         <option value="trakt">Trakt</option>
                                                         <option value="imdb">IMDb</option>
-                                                        <option value="douban">Douban</option>
-                                                        <option value="cinepersona">CinePersona</option>
+                                                        <option value="douban">豆瓣</option>
+                                                        <option value="letterboxd">Letterboxd</option>
                                                     </select>
                                                 </div>
                                                 <div>
@@ -2971,12 +3034,12 @@
                                                         <option value="trakt">Trakt</option>
                                                         <option value="tmdb">TMDB</option>
                                                         <option value="imdb">IMDb</option>
-                                                        <option value="douban">Douban</option>
+                                                        <option value="douban">豆瓣</option>
                                                         <option value="cinepersona">CinePersona</option>
                                                     </select>
                                                 </div>
                                                 <div class="full">
-                                                    <label for="scheduled-task-cron">Cron 表达式</label>
+                                                    <label for="scheduled-task-cron">Cron 表达式（本地时间）</label>
                                                     <input type="text" id="scheduled-task-cron" placeholder="例如 0 2 * * *">
                                                 </div>
                                             </div>
@@ -3044,7 +3107,7 @@
                                     src="/static/images/platforms/tmdb.png"
                                     style="width:14px;height:14px;vertical-align:middle;border-radius:2px;"> 刷新 TMDB 想看</button>
                             <button class="btn btn-secondary btn-sm rust-wishlist-btn" data-platform="cinepersona">🎨 刷新 CinePersona 想看</button>
-                            <button class="btn btn-secondary btn-sm" id="sync-cinepersona-btn-wishlist" style="display:none;">📤 同步想看至 CinePersona</button>
+                            <button class="btn btn-secondary btn-sm" id="sync-cinepersona-btn-wishlist" style="display:none;">📤 导入到 CinePersona</button>
                             <button class="btn btn-outline btn-sm" id="import-letterboxd-legacy-btn" title="上传 Letterboxd 导出的 watchlist.csv">导入 Letterboxd watchlist.csv</button>
                         </div>
                         <div class="wishlist-view-toggle" role="group" aria-label="Wishlist view mode">
@@ -3185,6 +3248,7 @@
                                 </div>
                             </div>
                             <div class="card-actions">
+                                <button class="btn btn-secondary rust-credential-btn" data-platform="douban">🔑 填写凭据</button>
                                 <button class="btn btn-outline rust-test-btn" data-platform="douban">✅ 测试连接</button>
                                 <button class="btn btn-outline rust-logout-btn" data-platform="douban">🚪 退出连接</button>
                             </div>
@@ -3230,6 +3294,7 @@
                                 </div>
                             </div>
                             <div class="card-actions">
+                                <button class="btn btn-secondary rust-credential-btn" data-platform="imdb">🔑 填写凭据</button>
                                 <button class="btn btn-outline rust-test-btn" data-platform="imdb">✅ 测试连接</button>
                                 <button class="btn btn-outline rust-logout-btn" data-platform="imdb">🚪 退出连接</button>
                             </div>
@@ -3286,6 +3351,7 @@
                             <div class="card-actions">
                                 <button class="btn btn-secondary rust-auth-action-btn" data-action="trakt-start">🔐 开始 OAuth</button>
                                 <button class="btn btn-outline rust-auth-action-btn" data-action="trakt-poll">🔄 立即检查</button>
+                                <button class="btn btn-secondary rust-credential-btn" data-platform="trakt">🔑 填写凭据</button>
                                 <button class="btn btn-outline rust-test-btn" data-platform="trakt">✅ 测试连接</button>
                                 <button class="btn btn-outline rust-logout-btn" data-platform="trakt">🚪 退出连接</button>
                             </div>
@@ -3329,6 +3395,7 @@
                             <div class="card-actions">
                                 <button class="btn btn-secondary rust-auth-action-btn" data-action="tmdb-start">🌐 开始授权</button>
                                 <button class="btn btn-outline rust-auth-action-btn" data-action="tmdb-complete">✅ 完成授权</button>
+                                <button class="btn btn-secondary rust-credential-btn" data-platform="tmdb">🔑 填写凭据</button>
                                 <button class="btn btn-outline rust-test-btn" data-platform="tmdb">✅ 测试连接</button>
                                 <button class="btn btn-outline rust-logout-btn" data-platform="tmdb">🚪 退出连接</button>
                             </div>
@@ -3343,7 +3410,7 @@
                                 <span class="status-badge disconnected" id="settings-badge-cinepersona">● 未连接</span>
                             </div>
                             <div class="profile-state">
-                                <p class="prompt-text" id="cinepersona-card-status">可推数据至远端或抓数据到各平台。</p>
+                                <p class="prompt-text" id="cinepersona-card-status">填好 API Key 后，可以把本地所有平台的记录一次导入 CinePersona。</p>
                                 <div class="account-profile-panel compact" id="profile-panel-cinepersona" style="display:none; padding: 12px; margin-top: 10px; background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border-color); border-radius: 6px;">
                                     <div class="account-profile-row" style="display: flex; align-items: center; justify-content: space-between;">
                                         <div>
@@ -3361,6 +3428,7 @@
                                 </div>
                             </div>
                             <div class="card-actions">
+                                <button class="btn btn-primary" id="import-cinepersona-btn" hidden>📤 导入到 CinePersona</button>
                                 <button class="btn btn-secondary" id="test-cinepersona-btn">🔌 测试并保存连接</button>
                                 <button class="btn btn-outline rust-logout-btn" data-platform="cinepersona">🚪 退出连接</button>
                             </div>
@@ -3457,7 +3525,7 @@
                                             </div>
                                             <div>
                                                 <label for="douban-user-id">Douban User ID</label>
-                                                <input type="text" id="douban-user-id" placeholder="例如 gawaintan" autocomplete="off">
+                                                <input type="text" id="douban-user-id" placeholder="豆瓣主页网址里的 ID" autocomplete="off">
                                             </div>
                                             <div class="full">
                                                 <label for="imdb-cookie">IMDb Cookie</label>

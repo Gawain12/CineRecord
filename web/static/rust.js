@@ -824,12 +824,12 @@ function renderPlatformAccount(platform, descriptor) {
     const displayName =
         profileValue(profile, ["display_name", "name", "username"]) ||
         (configured
-            ? (isEn ? `${descriptor?.name || platform.toUpperCase()} Account` : `${descriptor?.name || platform.toUpperCase()} 账户`)
+            ? (isEn ? `${platformLabel(platform)} Account` : `${platformLabel(platform)} 账户`)
             : isExpired
-              ? (isEn ? `${descriptor?.name || platform.toUpperCase()} Auth Expired` : `${descriptor?.name || platform.toUpperCase()} 授权已过期`)
+              ? (isEn ? `${platformLabel(platform)} Auth Expired` : `${platformLabel(platform)} 授权已过期`)
               : configPresent
-                ? (isEn ? `${descriptor?.name || platform.toUpperCase()} Pending` : `${descriptor?.name || platform.toUpperCase()} 待验证`)
-                : (isEn ? `${descriptor?.name || platform.toUpperCase()} Not Configured` : `${descriptor?.name || platform.toUpperCase()} 未配置`));
+                ? (isEn ? `${platformLabel(platform)} Pending` : `${platformLabel(platform)} 待验证`)
+                : (isEn ? `${platformLabel(platform)} Not Configured` : `${platformLabel(platform)} 未配置`));
     const userId = profileValue(profile, ["user_id", "account_id", "username"]) || fallbackId;
     const profileLink = profileValue(profile, ["profile_link", "profile_url"]);
     const avatar = proxyAvatarUrl(profileValue(profile, ["avatar"]) || defaultAvatar(platform));
@@ -854,14 +854,18 @@ function renderPlatformAccount(platform, descriptor) {
             metaEl.textContent = isEn ? "Connected" : "已连接";
             metaEl.style.color = "";
         } else {
-            metaEl.textContent = isEn ? "Not connected · Click test" : "未连接 · 点击测试连接";
+            metaEl.textContent = isEn ? (configPresent ? "Not verified · Test the connection" : "Not connected · Add credentials first") : (configPresent ? "待验证 · 点击测试连接" : "未连接 · 请先填写凭据");
             metaEl.style.color = "";
         }
     }
     if (profileLinkEl) {
         profileLinkEl.href = profileLink || profileLinkEl.href;
-        profileLinkEl.style.visibility = profileLink || configured || configPresent ? "visible" : "hidden";
+        profileLinkEl.style.display = profileLink || configured || configPresent ? "" : "none";
     }
+
+    $$(`.rust-logout-btn[data-platform="${platform}"], .rust-test-btn[data-platform="${platform}"]`).forEach((btn) => {
+        btn.hidden = !configured && !configPresent;
+    });
 
     const libraryCount = platformCount("library", platform);
     const wishlistCount = platformCount("wishlist", platform);
@@ -894,6 +898,17 @@ function renderPlatformAccount(platform, descriptor) {
     }
 }
 
+// Open the credentials form and jump to the platform's first field.
+function openCredentialForm(platform) {
+    const fields = { douban: "douban-user-id", imdb: "imdb-user-id", trakt: "trakt-client-id", tmdb: "tmdb-api-key" };
+    openTab("settings");
+    const details = document.getElementById("config-form")?.closest("details");
+    if (details) details.open = true;
+    const field = document.getElementById(fields[platform]);
+    field?.scrollIntoView({ block: "center" });
+    field?.focus({ preventScroll: true });
+}
+
 function setPlatformUi(platform, descriptor) {
     const isEn = window.i18n?.currentLang === "en";
     const isExpired = descriptor?.status?.token_expires_at && new Date(descriptor.status.token_expires_at) <= new Date();
@@ -906,7 +921,8 @@ function setPlatformUi(platform, descriptor) {
     const settingsBadge = document.getElementById(`settings-badge-${platform}`);
     const platformStatus = platformStatusElement(platform);
     const profile = descriptor?.status?.profile || {};
-    const libraryCount = platformProfileCount(
+    // Show what is stored locally, which is what the library lists; fall back to the site's total.
+    const siteLibraryCount = platformProfileCount(
         profile,
         platform === "douban"
             ? ["watched", "watched_total"]
@@ -917,11 +933,13 @@ function setPlatformUi(platform, descriptor) {
                 : ["ratings", "rated_total"],
         platformCount("library", platform)
     );
-    const wishlistCount = platformProfileCount(
+    const libraryCount = platformCount("library", platform) || siteLibraryCount;
+    const siteWishlistCount = platformProfileCount(
         profile,
         platform === "douban" ? ["wish", "wish_total"] : ["watchlist", "watchlist_total"],
         platformCount("wishlist", platform)
     );
+    const wishlistCount = platformCount("wishlist", platform) || siteWishlistCount;
     const hasMeaningfulCounts = libraryCount > 0 || wishlistCount > 0;
     const statsText = configured || hasMeaningfulCounts
         ? (isEn ? `Watched ${libraryCount} · Wishlist ${wishlistCount}` : `看过 ${libraryCount} · 想看 ${wishlistCount}`)
@@ -933,7 +951,12 @@ function setPlatformUi(platform, descriptor) {
     const summaryIdentity =
         profileValue(profile, ["display_name", "user_id", "username"]) || platformConfigId(platform);
 
-    if (summaryStats) summaryStats.textContent = statsText;
+    if (summaryStats) {
+        summaryStats.textContent = statsText;
+        summaryStats.title = siteLibraryCount !== libraryCount
+            ? (isEn ? `${libraryCount} imported, ${siteLibraryCount} shown on the site` : `已导入 ${libraryCount} 部，网站显示 ${siteLibraryCount} 部`)
+            : "";
+    }
     if (summaryId) summaryId.textContent = summaryIdentity || "";
     if (summaryDot) summaryDot.className = `status-dot ${dotClass(configured, platform)}`;
     if (settingsBadge) {
@@ -1233,7 +1256,17 @@ function renderSystemInfo(payload) {
     if (!ui.systemInfoGrid) return;
     const storage = payload.storage || {};
     const counts = payload.counts || {};
-    const entries = [
+    const isEn = window.i18n?.currentLang === "en";
+    state.systemInfo = payload;
+    const entries = (isEn ? [
+        ["Service", `${payload.version || "--"} · ${payload.os || "--"} ${payload.arch || ""}`],
+        ["Config", storage.config || "--"],
+        ["Database", storage.database || "--"],
+        ["Friend backups", `${counts.backups || 0} · ${storage.backups || "--"}`],
+        ["Scheduled tasks", counts.scheduled_tasks || 0],
+        ["Background tasks", counts.tasks || 0],
+        ["Logs", storage.logs || "--"],
+    ] : [
         ["服务", `${payload.version || "--"} · ${payload.os || "--"} ${payload.arch || ""}`],
         ["配置", storage.config || "--"],
         ["数据库", storage.database || "--"],
@@ -1241,7 +1274,7 @@ function renderSystemInfo(payload) {
         ["定时任务", `${counts.scheduled_tasks || 0} 个`],
         ["后台任务", `${counts.tasks || 0} 条`],
         ["日志", storage.logs || "--"],
-    ];
+    ]);
     ui.systemInfoGrid.innerHTML = entries
         .map(([label, value]) => `<div class="system-info-item"><strong>${escapeHtml(label)}</strong><span>${escapeHtml(value)}</span></div>`)
         .join("");
@@ -1422,15 +1455,18 @@ function renderLegacyLibraryItem(item) {
     const posterUrl = proxyImageUrl(item.poster_url || "");
     const title = cleanTitle(item.title);
     const year = item.year ? `<span class="movie-year">${escapeHtml(item.year)}</span>` : "";
+    const platformView = state.library.mode === "platform";
     const primaryRating =
-        item.personal_rating !== null && item.personal_rating !== undefined
+        platformView || (item.personal_rating !== null && item.personal_rating !== undefined)
             ? item.personal_rating
             : item.sources?.find((source) => source.rating !== null && source.rating !== undefined)?.rating;
     const ratingHtml =
         primaryRating !== null && primaryRating !== undefined
             ? `<span class="rating-pill">★ ${escapeHtml(primaryRating)}</span>`
-            : "";
-    const dateValue = item.rated_at || item.sources?.find((source) => source.rated_at)?.rated_at || "";
+            : platformView
+              ? `<span class="movie-date">${window.i18n?.currentLang === "en" ? "Unrated" : "未评分"}</span>`
+              : "";
+    const dateValue = item.rated_at || platformView ? item.rated_at : item.sources?.find((source) => source.rated_at)?.rated_at || "";
     const dateHtml = dateValue
         ? `<span class="movie-date">${escapeHtml(formatShortDate(dateValue))}</span>`
         : "";
@@ -1660,23 +1696,27 @@ function renderDiffCard(item, mode = "library") {
     const posterUrl = proxyImageUrl(item.poster_url || "");
     const title = cleanTitle(item.title);
     const poster = posterUrl
-        ? `<img src="${escapeHtml(posterUrl)}" class="diff-item-poster" alt="${escapeHtml(title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"><div class="diff-item-poster poster-fallback" style="display:none;">${escapeHtml(String(title || "?").trim().charAt(0).toUpperCase())}</div>`
+        ? `<img src="${escapeHtml(posterUrl)}" class="diff-item-poster" alt="${escapeHtml(title)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none';this.nextElementSibling.hidden=false;"><div class="diff-item-poster poster-fallback" hidden>${escapeHtml(String(title || "?").trim().charAt(0).toUpperCase())}</div>`
         : `<div class="diff-item-poster poster-fallback" style="display:flex;">${escapeHtml(String(title || "?").trim().charAt(0).toUpperCase())}</div>`;
 
-    const catBadge =
-        item.category === "missing"
-            ? `<span class="diff-status-badge diff-status-missing">🔴 缺失待补</span>`
+    const isEn = window.i18n?.currentLang === "en";
+    // An unrated source record has nothing to sync.
+    const sourceUnrated = mode === "library" && item.category !== "synced" && (item.source_rating === null || item.source_rating === undefined);
+    const catBadge = sourceUnrated
+            ? `<span class="diff-status-badge">⚪ ${isEn ? "Source unrated" : "源站未评分"}</span>`
+            : item.category === "missing"
+            ? `<span class="diff-status-badge diff-status-missing">🔴 ${isEn ? "Missing" : "缺失待补"}</span>`
             : item.category === "mismatch"
-            ? `<span class="diff-status-badge diff-status-mismatch">🟡 评分差异</span>`
-            : `<span class="diff-status-badge diff-status-synced">🟢 完全对齐</span>`;
+            ? `<span class="diff-status-badge diff-status-mismatch">🟡 ${isEn ? "Different" : "评分差异"}</span>`
+            : `<span class="diff-status-badge diff-status-synced">🟢 ${isEn ? "In sync" : "完全对齐"}</span>`;
 
-    const sourceScore = item.source_rating !== null && item.source_rating !== undefined ? `${item.source_rating} 分` : (mode === "wishlist" ? "想看" : "--");
-    const targetScore = item.target_rating !== null && item.target_rating !== undefined ? `${item.target_rating} 分` : (mode === "wishlist" ? (item.target_rated_at ? "已想看" : "未想看") : "未评分");
+    const sourceScore = item.source_rating !== null && item.source_rating !== undefined ? `${item.source_rating}${isEn ? "" : " 分"}` : (mode === "wishlist" ? (isEn ? "Listed" : "想看") : (isEn ? "Unrated" : "未评分"));
+    const targetScore = item.target_rating !== null && item.target_rating !== undefined ? `${item.target_rating}${isEn ? "" : " 分"}` : (mode === "wishlist" ? (item.target_rated_at ? (isEn ? "Listed" : "已想看") : (isEn ? "Not listed" : "未想看")) : item.category === "missing" ? (isEn ? "None" : "没有") : (isEn ? "Unrated" : "未评分"));
 
     const sourceLabel = platformLabel(item.source_platform);
     const targetLabel = platformLabel(item.target_platform);
 
-    const linkingInfo = item.target_linking_id ? `目标 ID: ${escapeHtml(item.target_linking_id)}` : "未关联 ID";
+    const linkingInfo = item.target_linking_id ? `${isEn ? "Target ID" : "目标 ID"}: ${escapeHtml(item.target_linking_id)}` : (isEn ? "No linked ID" : "未关联 ID");
     const sourceLink = item.source_url ? `<a href="${escapeHtml(item.source_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--text-secondary); text-decoration:underline;">${sourceLabel} ↗</a>` : "";
     const targetLink = item.target_url ? `<a href="${escapeHtml(item.target_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--text-secondary); text-decoration:underline;">${targetLabel} ↗</a>` : "";
 
@@ -1711,9 +1751,54 @@ function renderDiffCard(item, mode = "library") {
     `;
 }
 
+function emptyHtml(title, help) {
+    return `<p>${escapeHtml(title)}</p><p class="help-text">${escapeHtml(help)}</p>`;
+}
+
+function libraryEmptyHtml() {
+    const isEn = window.i18n?.currentLang === "en";
+    const { search, mode, diffCategory, subfilter } = state.library;
+    if (search) {
+        return isEn
+            ? emptyHtml(`🔍 No results for “${search}”`, "Try another title, director or actor, or clear the search box.")
+            : emptyHtml(`🔍 没有找到“${search}”`, "换个片名、导演或演员试试，或清空搜索框。");
+    }
+    const hasData = Object.values(state.overview?.counts?.library || {}).some((count) => count > 0);
+    if (hasData && (mode === "diff" || (mode === "unified" && subfilter && subfilter !== "all"))) {
+        const nothingMissing = mode === "diff" && diffCategory === "missing";
+        return isEn
+            ? emptyHtml(nothingMissing ? "✅ Nothing missing" : "No items here", "Pick another category or platform.")
+            : emptyHtml(nothingMissing ? "✅ 没有缺失条目" : "这个分类下没有条目", "可以换一个分类或平台查看。");
+    }
+    if (hasData && mode === "platform") {
+        return isEn
+            ? emptyHtml("No records from this platform yet", "Use the update buttons above to import it.")
+            : emptyHtml("这个平台还没有数据", "用上方的“从平台更新”导入。");
+    }
+    return isEn
+        ? emptyHtml("📚 No watched movies yet", "Connect a platform in Settings, then update it here, or import a Letterboxd CSV.")
+        : emptyHtml("📚 暂无看过数据", "先到「设置」连接平台，再回来更新；也可以直接导入 Letterboxd CSV。");
+}
+
+function wishlistEmptyHtml() {
+    const isEn = window.i18n?.currentLang === "en";
+    if (state.wishlist.search) {
+        return isEn
+            ? emptyHtml(`🔍 No results for “${state.wishlist.search}”`, "Try another title or clear the search box.")
+            : emptyHtml(`🔍 没有找到“${state.wishlist.search}”`, "换个片名试试，或清空搜索框。");
+    }
+    if (state.wishlist.mode !== "unified" || (state.wishlist.items || []).length) {
+        return isEn ? emptyHtml("No items here", "Pick another filter or platform.") : emptyHtml("这里没有条目", "可以换一个筛选条件或平台查看。");
+    }
+    return isEn
+        ? emptyHtml("✨ Your wishlist is empty", "Connect a platform in Settings, then refresh it here.")
+        : emptyHtml("✨ 暂无想看数据", "先到「设置」连接平台，再点上方按钮刷新。");
+}
+
 function renderLibrary() {
     const items = state.library.items || [];
     if (!items.length) {
+        ui.libraryEmpty.innerHTML = libraryEmptyHtml();
         ui.libraryEmpty.style.display = "";
         ui.libraryList.style.display = "none";
         ui.libraryPagination.style.display = "none";
@@ -1745,6 +1830,7 @@ function renderWishlist() {
         }
     }
     state.wishlist.filteredItems = items;
+    if (!items.length) ui.wishlistEmpty.innerHTML = wishlistEmptyHtml();
 
     if (state.wishlist.mode === "diff") {
         if (!items.length) {
@@ -1805,8 +1891,27 @@ function syncActionLabel(status) {
     return labels[status] || status || (isEn ? "Pending" : "待处理");
 }
 
+// Items without a target id yet are still selectable, so select by the source record.
+function previewItemKey(item) {
+    return item.selection_key || item.target_linking_id || "";
+}
+
 function isExecutablePreviewItem(item) {
     return Boolean(item && item.action !== "skip" && !item.reason && (item.target_linking_id || item.target_platform !== "imdb"));
+}
+
+const SYNC_REASONS_EN = {
+    "未解析到目标 IMDb ID": "No IMDb ID found",
+    "源记录无评分且未设置默认评分": "Source is unrated and no default rating is set",
+    "目标平台已存在相同评分": "Target already has the same rating",
+    "源平台无评分且未指定默认评分": "Source is unrated and no default rating is set",
+    "目标平台已有评分且未开启覆盖": "Target already has a rating (overwrite is off)",
+    "目标平台已存在该影视 (仅同步新增已开启)": "Already on target (new items only)",
+};
+
+function syncReasonText(reason) {
+    if (!reason) return "";
+    return (window.i18n?.currentLang === "en" && SYNC_REASONS_EN[reason]) || reason;
 }
 
 function renderSyncItems(items, mode) {
@@ -1876,7 +1981,7 @@ function renderSyncItems(items, mode) {
     ` : "";
 
     const allSelectableFiltered = filteredItems.filter(isExecutablePreviewItem);
-    const isAllChecked = allSelectableFiltered.length > 0 && allSelectableFiltered.every(i => state.sync.selectedTargetIds.has(i.target_linking_id));
+    const isAllChecked = allSelectableFiltered.length > 0 && allSelectableFiltered.every(i => state.sync.selectedTargetIds.has(previewItemKey(i)));
 
     const rows = filteredItems
         .map((item) => {
@@ -1888,17 +1993,19 @@ function renderSyncItems(items, mode) {
                     ? item.target_existing_rating
                     : (isEn ? "None" : "无");
             const reason =
-                item.reason ||
+                syncReasonText(item.reason) ||
                 (mode === "preview" && !hasRating ? (isEn ? "When target platform requires ratings, enable default rating in advanced options and preview again." : "目标平台需要评分时，可在高级选项启用默认分后重新预览。") : "");
             const selectable = mode === "preview" && isExecutablePreviewItem(item);
-            const checked = selectable && state.sync.selectedTargetIds.has(item.target_linking_id) ? "checked" : "";
+            const checked = selectable && state.sync.selectedTargetIds.has(previewItemKey(item)) ? "checked" : "";
             const checkbox = selectable
-                ? `<input type="checkbox" class="sync-preview-checkbox sync-item-checkbox" data-target-id="${escapeHtml(item.target_linking_id)}" aria-label="${isEn ? 'Select' : '选择'} ${escapeHtml(item.title || "item")}" ${checked}>`
+                ? `<input type="checkbox" class="sync-preview-checkbox sync-item-checkbox" data-target-id="${escapeHtml(previewItemKey(item))}" aria-label="${isEn ? 'Select' : '选择'} ${escapeHtml(item.title || "item")}" ${checked}>`
                 : `<span class="sync-action-pill ${escapeHtml(status)}">${escapeHtml(syncActionLabel(status))}</span>`;
             const sourceLabel = item.source_platform
                 ? `${platformLabel(item.source_platform)} → ${platformLabel(item.target_platform)}`
                 : state.sync.preview?.direction || state.sync.result?.direction || "";
-            const idLabel = item.target_linking_id ? (isEn ? `Target ID ${item.target_linking_id}` : `目标 ID ${item.target_linking_id}`) : (isEn ? "Missing Target ID" : "缺少目标平台 ID");
+            const idLabel = item.target_linking_id ? (isEn ? `Target ID ${item.target_linking_id}` : `目标 ID ${item.target_linking_id}`) : selectable
+                ? (isEn ? "Target ID will be looked up when syncing" : "执行时自动匹配目标 ID")
+                : (isEn ? "Missing Target ID" : "缺少目标平台 ID");
             const rowClass = selectable ? "" : " class=\"is-skipped\"";
             return `
                 <tr${rowClass}>
@@ -2098,6 +2205,8 @@ function populateConfig(config) {
     updateCinePersonaRegisterLink();
 
     const cpBadge = document.getElementById("settings-badge-cinepersona");
+    const cpImportBtn = document.getElementById("import-cinepersona-btn");
+    if (cpImportBtn) cpImportBtn.hidden = !config.cinepersona?.api_key;
     const cpCardStatus = document.getElementById("cinepersona-card-status");
     const cpProfilePanel = document.getElementById("profile-panel-cinepersona");
     const cpOnboardingPanel = document.getElementById("onboarding-panel-cinepersona");
@@ -2118,7 +2227,7 @@ function populateConfig(config) {
             cpBadge.textContent = "● 未连接";
             cpBadge.className = "status-badge disconnected";
         }
-        if (cpCardStatus) cpCardStatus.textContent = "可推数据至远端或抓数据到各平台。";
+        if (cpCardStatus) cpCardStatus.textContent = "填好 API Key 后，可以把本地所有平台的记录一次导入 CinePersona。";
         if (cpProfilePanel) cpProfilePanel.style.display = "none";
         if (cpOnboardingPanel) cpOnboardingPanel.style.display = "block";
     }
@@ -2212,7 +2321,9 @@ function gatherSyncPayload(options = {}) {
         throw new Error("源平台和目标平台不能相同");
     }
     const mode = document.querySelector('input[name="rust-sync-mode"]:checked')?.value || "new";
-    const recentLimit = Math.min(500, Math.max(1, Number(document.getElementById("sync-recent-limit").value || 100)));
+    // 0 means the whole library.
+    const limitValue = document.getElementById("sync-recent-limit").value.trim();
+    const recentLimit = limitValue === "" ? 100 : Math.max(0, Math.floor(Number(limitValue)));
     const useDefaultRating = document.getElementById("sync-default-rating-enabled")?.checked;
     const defaultRating = Number(document.getElementById("sync-default-rating").value || 0);
     if (useDefaultRating && (defaultRating < 1 || defaultRating > 10)) {
@@ -2277,7 +2388,7 @@ function getPlatformSyncStatus(platformId, role = "source") {
     const platform = (state.platforms || []).find((p) => p.id === platformId);
     if (!platform) return { success: false, reason: "平台不存在" };
     if (!platform.status?.configured && platformId !== "letterboxd") {
-        return { success: false, reason: `${platform.name} 未连接或授权已失效，请先在“设置”中连接。` };
+        return { success: false, reason: `${platformLabel(platformId)} 未连接或授权已失效，请先在“设置”中连接。` };
     }
     if (platformId === "douban" && role === "target") {
         const cookie = state.currentConfig?.platforms?.douban?.cookie || "";
@@ -2494,7 +2605,7 @@ async function loadLibrary() {
         const payload = await api(path);
         state.library.diffResult = payload;
         state.library.items = payload.items || [];
-        state.library.total = category === "missing" ? payload.missing_count : category === "mismatch" ? payload.mismatch_count : category === "synced" ? payload.synced_count : (payload.total_source || 0);
+        state.library.total = payload.filtered_count || 0;
         updateLibraryDiffCounts(payload);
         renderLibrary();
         return;
@@ -2741,9 +2852,15 @@ async function importLegacy(platformOverride = null) {
         })
     );
     const succeeded = results.filter((result) => result.status === "fulfilled").length;
-    const failed = results.length - succeeded;
+    const isMissing = (result) => /没有找到 .* 的旧版 CSV/.test(result.reason?.message || String(result.reason || ""));
+    const missing = results.filter((result) => result.status === "rejected" && isMissing(result)).length;
+    const failed = results.length - succeeded - missing;
+    if (missing === results.length) {
+        setActionStatus("没有找到旧版 CSV。请先把 Python 版导出的 CSV 放进程序的 data 目录。", "warning");
+        return;
+    }
     results.forEach((result, index) => {
-        if (result.status === "rejected") {
+        if (result.status === "rejected" && !isMissing(result)) {
             appendLog(`platform.import_legacy.failed.${platforms[index]}`, { message: result.reason?.message || String(result.reason) });
         }
     });
@@ -2886,7 +3003,7 @@ async function previewSync() {
     state.sync.selectedTargetIds = new Set(
         (payload.result.items || [])
             .filter(isExecutablePreviewItem)
-            .map((item) => item.target_linking_id)
+            .map(previewItemKey)
     );
     const isEn = window.i18n?.currentLang === "en";
     ui.syncSummaryText.textContent = `${payload.result.direction} · ${isEn ? `${payload.result.preview_count} items total` : `共 ${payload.result.preview_count} 项`}`;
@@ -2909,10 +3026,24 @@ async function executeSync() {
         const isEn = window.i18n?.currentLang === "en";
         const target = platformLabel(document.getElementById("sync-target-select")?.value);
         const count = state.sync.selectedTargetIds.size;
-        const question = isEn
+        let question = isEn
             ? `Write ${count} rating(s) to your ${target} account? This changes data on ${target}.`
             : `将向 ${target} 账号写入 ${count} 条评分（会修改 ${target} 上的数据），确认执行？`;
+        const payload = gatherSyncPayload();
+        if (payload.overwrite && payload.source_platform === "douban") {
+            question += isEn
+                ? "\n\nNote: Douban only has 5 stars (even scores), so finer ratings such as 7 or 9 will become 6, 8 or 10."
+                : "\n\n注意：豆瓣只有 5 颗星，换算后都是偶数分。覆盖后，对方原有的 7、9 这类评分会变成 6、8、10。";
+        }
         if (!window.confirm(question)) return;
+    }
+    {
+        const consoleLogs = document.getElementById("sync-console-logs");
+        if (consoleLogs) {
+            consoleLogs.innerHTML = "";
+            consoleLogs.style.display = "block";
+        }
+        logToSyncConsole("🚀 开始执行数据同步...", "info");
     }
     state.sync.liveItems = [];
     if (ui.syncLiveProgress) ui.syncLiveProgress.hidden = false;
@@ -2938,7 +3069,7 @@ async function executeSync() {
 function logToSyncConsole(msg, type = "info") {
     const consoleLogs = document.getElementById("sync-console-logs");
     if (!consoleLogs) return;
-    const timeStr = new Date().toLocaleTimeString();
+    const timeStr = new Date().toLocaleTimeString("zh-CN");
     let prefix = "ℹ️";
     if (type === "error") prefix = "❌";
     else if (type === "success") prefix = "✅";
@@ -2951,7 +3082,7 @@ async function testCinePersona() {
     const base_url = document.getElementById("cinepersona-base-url").value.trim();
     const api_key = document.getElementById("cinepersona-api-key").value.trim();
     if (!api_key) {
-        showToast("请先填写 CinePersona API Key", "warning");
+        setActionStatus("请先填写 CinePersona API Key", "warning");
         return;
     }
     setActionStatus("正在测试 CinePersona 连接...", "loading", { persist: true });
@@ -2972,7 +3103,7 @@ async function testMediaServer() {
     const url = document.getElementById("media-server-url").value.trim();
     const api_key = document.getElementById("media-server-api-key").value.trim();
     if (!url || !api_key) {
-        showToast("请填写服务器地址和 API 密钥/Token", "warning");
+        setActionStatus("请填写服务器地址和 API 密钥/Token", "warning");
         return;
     }
     setActionStatus("正在测试媒体服务器连接...", "loading", { persist: true });
@@ -3009,27 +3140,13 @@ async function logoutMediaServer() {
 
 
 async function syncToCinePersona() {
-    const base_url = document.getElementById("cinepersona-base-url").value.trim();
-    const api_key = document.getElementById("cinepersona-api-key").value.trim();
-    
-    const consoleLogs = document.getElementById("sync-console-logs");
-    if (consoleLogs) {
-        consoleLogs.innerHTML = "";
-        consoleLogs.style.display = "block";
-    }
-    logToSyncConsole("🚀 已发起 CinePersona 接口同步任务...", "info");
-    
-    setActionStatus("正在启动 CinePersona 同步...", "loading", { persist: true });
-    try {
-        const payload = await api("/cinepersona/sync", {
-            method: "POST",
-            body: JSON.stringify({ base_url, api_key }),
-        });
-        setActionStatus(payload.message || "CinePersona 同步任务已启动", "success");
-    } catch (err) {
-        setActionStatus(`CinePersona 同步启动失败: ${err.message || err}`, "error");
-        logToSyncConsole(`❌ CinePersona 同步启动失败: ${err.message || err}`, "error");
-    }
+    const isEn = window.i18n?.currentLang === "en";
+    const question = isEn
+        ? "Import every watched film and wishlist item stored here into your CinePersona account? Films already on CinePersona are skipped and keep their ratings."
+        : "把本地所有平台的看过和想看导入你的 CinePersona 账号？CinePersona 上已有的影片会跳过，评分不会被改动。";
+    if (!window.confirm(question)) return;
+    const payload = await api("/cinepersona/sync", { method: "POST" });
+    setActionStatus(payload.message, "loading", { persist: true });
 }
 
 async function logoutPlatform(platform) {
@@ -3370,15 +3487,16 @@ function bindEvents() {
     bindClick("sync-cinepersona-btn-wishlist", (event) => {
         const button = event.currentTarget;
         setButtonBusy(button, true, "推送中...");
-        api("/cinepersona/sync", {
-            method: "POST",
-            body: JSON.stringify({}),
-        })
-        .then(payload => {
-            setActionStatus(payload.message || "CinePersona 同步任务已启动", "success");
-        })
-        .catch(handleError)
-        .finally(() => setButtonBusy(button, false));
+        syncToCinePersona()
+            .catch(handleError)
+            .finally(() => setButtonBusy(button, false));
+    });
+    bindClick("import-cinepersona-btn", (event) => {
+        const button = event.currentTarget;
+        setButtonBusy(button, true, "启动中...");
+        syncToCinePersona()
+            .catch(handleError)
+            .finally(() => setButtonBusy(button, false));
     });
     bindClick("test-cinepersona-btn", (event) => {
         const button = event.currentTarget;
@@ -3528,9 +3646,25 @@ function bindEvents() {
         const tgt = state.library.diffTarget || "imdb";
         const srcSelect = document.getElementById("sync-source-select");
         const tgtSelect = document.getElementById("sync-target-select");
-        if (srcSelect) srcSelect.value = src;
-        if (tgtSelect) tgtSelect.value = tgt;
+        if (![...(srcSelect?.options || [])].some((option) => option.value === src)) {
+            setActionStatus(`${platformLabel(src)} 暂不支持作为同步来源`, "warning");
+            return;
+        }
+        srcSelect.value = src;
+        tgtSelect.value = tgt;
+        // Preview exactly what the comparison showed: the whole library, and overwrite
+        // mode when the user was looking at rating differences.
+        document.getElementById("sync-recent-limit").value = "0";
+        const mode = state.library.diffCategory === "mismatch" ? "overwrite" : "new";
+        document.querySelector(`input[name="rust-sync-mode"][value="${mode}"]`).checked = true;
+        if (document.getElementById("advanced-sync-options")?.style.display === "none") {
+            document.getElementById("toggle-advanced-sync")?.click();
+        }
+        state.sync.previewFilter = null;
+        markSyncPreviewStale();
+        validateSyncSelection();
         openTab("sync");
+        if (document.getElementById("preview-sync-btn").disabled) return;
         previewSync().catch(handleError);
     });
 
@@ -3698,13 +3832,6 @@ function bindEvents() {
         event.currentTarget.style.color = isHidden ? "var(--text-primary)" : "#888";
     });
     bindClick("execute-sync-btn", (event) => {
-        const consoleLogs = document.getElementById("sync-console-logs");
-        if (consoleLogs) {
-            consoleLogs.innerHTML = "";
-            consoleLogs.style.display = "block";
-        }
-        logToSyncConsole("🚀 开始执行数据同步...", "info");
-
         const button = event.currentTarget;
         setButtonBusy(button, true, "执行中...");
         executeSync()
@@ -3716,7 +3843,7 @@ function bindEvents() {
         state.sync.selectedTargetIds = new Set(
             previewItems
                 .filter(isExecutablePreviewItem)
-                .map((item) => item.target_linking_id)
+                .map(previewItemKey)
         );
         renderSyncItems(previewItems, "preview");
     });
@@ -3891,6 +4018,11 @@ function bindEvents() {
     });
 
     document.addEventListener("click", (event) => {
+        const credentialBtn = event.target.closest(".rust-credential-btn");
+        if (credentialBtn) {
+            openCredentialForm(credentialBtn.dataset.platform);
+            return;
+        }
         const target = event.target.closest(".scheduled-edit-btn, .scheduled-toggle-btn, .scheduled-delete-btn, .scheduled-run-btn");
         if (!target) return;
         if (target.classList.contains("scheduled-run-btn")) {
@@ -3949,13 +4081,21 @@ function connectEvents() {
             state.sync.selectedTargetIds = new Set(
                 (payload.payload.items || [])
                     .filter(isExecutablePreviewItem)
-                    .map((item) => item.target_linking_id)
+                    .map(previewItemKey)
             );
             ui.syncSummaryText.textContent = `${payload.payload.direction} · 共 ${payload.payload.preview_count} 项`;
             renderSyncItems(payload.payload.items, "preview");
             logToSyncConsole(`🔍 预览就绪，共 ${payload.payload.preview_count} 项可同步`, "success");
         }
         appendLog("sync.preview.ready", payload.payload || payload);
+    });
+    source.addEventListener("cinepersona.sync.completed", (event) => {
+        const payload = JSON.parse(event.data);
+        const result = payload.payload || payload;
+        const warn = result.error || result.failed || result.unmatched || result.resume_at;
+        appendLog(result.error ? "cinepersona.import.failed" : "cinepersona.import.completed", result);
+        setActionStatus(result.message, result.error ? "error" : warn ? "warning" : "success");
+        Promise.all([loadOverview(), loadLibrary(), loadWishlist(), loadTasks()]).catch(handleError);
     });
     source.addEventListener("sync.completed", (event) => {
         const payload = JSON.parse(event.data);

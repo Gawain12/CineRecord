@@ -1,4 +1,8 @@
-use anyhow::{Context, Result};
+mod cinepersona_import;
+
+pub use cinepersona_import::{cinepersona_import_running, run_cinepersona_import};
+
+use anyhow::Result;
 use chrono::Utc;
 use cinerecord_core::{
     AppConfig, AppEvent, FetchResult, MovieRecord, ScheduledTask, ScheduledTaskLog,
@@ -6,8 +10,8 @@ use cinerecord_core::{
     TaskStatus,
 };
 use cinerecord_platforms::{
-    build_sync_preview, execute_sync_with_progress, fetch_platform, fetch_platform_wishlist,
-    test_platform,
+    CinePersonaActivity, PushStatus, build_sync_preview, execute_sync_with_progress, fetch_platform,
+    fetch_platform_wishlist, push_cinepersona_items, test_platform,
 };
 use cinerecord_storage::{
     StoragePaths, add_scheduled_task_log, complete_scheduled_task_run, get_scheduled_task,
@@ -235,9 +239,9 @@ async fn validate_sync_platforms(
     target: &str,
 ) -> Result<()> {
     if source == "cinepersona" {
-        if config.cinepersona.api_key.is_none() || config.cinepersona.base_url.is_none() {
+        if config.cinepersona.api_key.is_none() {
             return Err(anyhow::anyhow!(
-                "CinePersona 未配置，请先在“设置”中填写 API Key 和 URL 并测试连接。"
+                "CinePersona 未配置，请先在“设置”中填写 API Key 并测试连接。"
             ));
         }
     } else {
@@ -262,9 +266,9 @@ async fn validate_sync_platforms(
     }
 
     if target == "cinepersona" {
-        if config.cinepersona.api_key.is_none() || config.cinepersona.base_url.is_none() {
+        if config.cinepersona.api_key.is_none() {
             return Err(anyhow::anyhow!(
-                "CinePersona 未配置，请先在“设置”中填写 API Key 和 URL 并测试连接。"
+                "CinePersona 未配置，请先在“设置”中填写 API Key 并测试连接。"
             ));
         }
     } else {
@@ -589,9 +593,11 @@ pub async fn run_sync_execute(
             .filter(|value| !value.is_empty())
             .collect::<std::collections::HashSet<_>>();
         preview.items.retain(|item| {
-            item.target_linking_id
-                .as_deref()
-                .is_some_and(|value| allowed.contains(value))
+            allowed.contains(item.selection_key.as_str())
+                || item
+                    .target_linking_id
+                    .as_deref()
+                    .is_some_and(|value| allowed.contains(value))
         });
         preview.preview_count = preview.items.len();
     }
@@ -608,7 +614,7 @@ pub async fn run_sync_execute(
         }),
     );
     let result = if request.target_platform == "cinepersona" {
-        run_cinepersona_sync_task(pool, events, config, task, request, &preview).await?
+        run_cinepersona_sync_task(events, config, task, &preview).await?
     } else {
         execute_sync_with_progress(config, &preview, |payload| {
             emit_event(events, "sync.progress", Some(task.id.clone()), payload);
@@ -745,7 +751,7 @@ pub async fn run_import_legacy(
     emit_log(
         events,
         Some(task.id.clone()),
-        format!("Importing legacy CSV for {platform}"),
+        format!("正在导入旧版 CSV：{platform}"),
     );
 
     let snapshot = import_legacy_csv(paths, platform, config, pool).await?;
@@ -900,130 +906,36 @@ async fn emit_scheduled_log(
 }
 
 async fn run_cinepersona_sync_task(
-    _pool: &SqlitePool,
     events: &Sender<AppEvent>,
     config: &AppConfig,
     task: &SyncTask,
-    _request: &SyncExecuteRequest,
     preview: &SyncPreviewResult,
 ) -> Result<SyncExecuteResult> {
-    let base_url = config
-        .cinepersona
-        .base_url
-        .clone()
-        .unwrap_or_else(|| "https://cinepersona.com".to_string())
-        .trim_end_matches('/')
-        .to_string();
-    let api_key = config
-        .cinepersona
-        .api_key
-        .clone()
-        .context("CinePersona API Key is required")?;
-
-    let total = preview.items.len();
-    if total == 0 {
-        return Ok(SyncExecuteResult {
-            direction: preview.direction.clone(),
-            items: Vec::new(),
-            success_count: 0,
-            failed_count: 0,
-            skipped_count: 0,
-        });
-    }
-
-    let mut execute_items = Vec::new();
-    let mut success_count = 0;
-    let mut failed_count = 0;
-
-    let batch_size = 500;
-    let chunks: Vec<_> = preview.items.chunks(batch_size).collect();
-    let client = reqwest::Client::new();
-
-    for (chunk_idx, chunk) in chunks.iter().enumerate() {
-        let mut sync_items = Vec::new();
-        for item in *chunk {
-            let mut ids = json!({});
-            if let Some(ref imdb) = item.identifiers.imdb {
-                ids["imdb"] = json!(imdb);
+    let items = &preview.items;
+    let payloads = items
+        .iter()
+        .map(|item| {
+            CinePersonaActivity {
+                title: &item.title,
+                year: item.year,
+                identifiers: &item.identifiers,
+                source_platform: &item.source_platform,
+                watched: true,
+                rating: item.source_rating,
+                date: item.source_rated_at,
+                is_tv: false,
             }
-            if let Some(ref tmdb) = item.identifiers.tmdb {
-                if let Ok(t) = tmdb.parse::<i64>() {
-                    ids["tmdb"] = json!(t);
-                }
-            }
-            if let Some(ref douban) = item.identifiers.douban {
-                ids["douban"] = json!(douban);
-            }
-            if let Some(ref letterboxd) = item.identifiers.letterboxd {
-                ids["letterboxd"] = json!(letterboxd);
-            }
-            if let Some(ref trakt) = item.identifiers.trakt {
-                ids["trakt"] = json!(trakt);
-            }
-
-            let source = match item.source_platform.to_lowercase().as_str() {
-                "douban" => "DOUBAN",
-                "imdb" => "IMDB",
-                "trakt" => "TRAKT",
-                "tmdb" => "TMDB",
-                "letterboxd" => "LETTERBOXD",
-                _ => "IMDB",
-            };
-            let status = "WATCHED";
-            let date = chrono::Utc::now().to_rfc3339();
-
-            sync_items.push(json!({
-                "ids": ids,
-                "activity": {
-                    "source": source,
-                    "status": status,
-                    "rating": item.source_rating,
-                    "date": date,
-                    "logDate": date
-                },
-                "fallback": {
-                    "title": item.title,
-                    "year": item.year
-                }
-            }));
-        }
-
-        let payload = json!({
-            "items": sync_items,
-            "options": {
-                "strict": false
-            }
-        });
-
-        let response = client
-            .post(format!("{base_url}/open/v1/sync"))
-            .header("Authorization", format!("Bearer {api_key}"))
-            .header("x-api-key", &api_key)
-            .header("User-Agent", "CineRecord/2.0")
-            .json(&payload)
-            .send()
-            .await;
-
-        let is_success = match response {
-            Ok(resp) => resp.status().is_success(),
-            Err(_) => false,
-        };
-
-        for (item_idx, item) in chunk.iter().enumerate() {
-            let overall_idx = chunk_idx * batch_size + item_idx + 1;
-            let status = if is_success { "success" } else { "failed" };
-            let message = if is_success {
-                Some("同步成功".to_string())
-            } else {
-                Some("同步接口请求失败".to_string())
-            };
-
-            if is_success {
-                success_count += 1;
-            } else {
-                failed_count += 1;
-            }
-
+            .to_json()
+        })
+        .collect::<Vec<_>>();
+    let describe = |status: &PushStatus| match status {
+        PushStatus::Submitted => ("success", "已提交，CinePersona 正在处理".to_string()),
+        PushStatus::Failed(reason) => ("failed", format!("提交失败：{reason}")),
+        PushStatus::Deferred => ("skipped", "CinePersona 今日额度已用完，请明天再同步".to_string()),
+    };
+    let report = push_cinepersona_items(&config.cinepersona, &payloads, |range, status| {
+        let (status, reason) = describe(status);
+        for index in range {
             emit_event(
                 events,
                 "sync.progress",
@@ -1031,23 +943,27 @@ async fn run_cinepersona_sync_task(
                 json!({
                     "phase": "item.completed",
                     "direction": &preview.direction,
-                    "current": overall_idx,
-                    "total": total,
-                    "title": item.title,
+                    "current": index + 1,
+                    "total": items.len(),
+                    "title": items[index].title,
                     "status": status,
-                    "message": format!(
-                        "{} {overall_idx}/{total} · {}",
-                        if is_success { "✅" } else { "❌" },
-                        item.title
-                    )
+                    "message": format!("{}/{} · {} · {reason}", index + 1, items.len(), items[index].title)
                 }),
             );
+        }
+    })
+    .await?;
 
-            execute_items.push(cinerecord_core::SyncExecutionItem {
+    let executed = items
+        .iter()
+        .zip(&report.statuses)
+        .map(|(item, status)| {
+            let (status, reason) = describe(status);
+            cinerecord_core::SyncExecutionItem {
                 title: item.title.clone(),
                 year: item.year,
                 status: status.to_string(),
-                reason: message,
+                reason: Some(reason),
                 target_linking_id: item
                     .identifiers
                     .imdb
@@ -1056,19 +972,17 @@ async fn run_cinepersona_sync_task(
                 source_rating: item.source_rating,
                 source_url: item.source_url.clone(),
                 target_url: None,
-            });
-        }
-    }
-
-    let execute_result = SyncExecuteResult {
+            }
+        })
+        .collect::<Vec<_>>();
+    let count = |status: &str| executed.iter().filter(|item| item.status == status).count();
+    Ok(SyncExecuteResult {
         direction: preview.direction.clone(),
-        items: execute_items,
-        success_count,
-        failed_count,
-        skipped_count: 0,
-    };
-
-    Ok(execute_result)
+        success_count: count("success"),
+        failed_count: count("failed"),
+        skipped_count: count("skipped"),
+        items: executed,
+    })
 }
 
 #[cfg(test)]
@@ -1100,6 +1014,8 @@ mod tests {
             target_count: 0,
             preview_count: 1,
             items: vec![SyncPreviewItem {
+                selection_key: String::new(),
+                source_rated_at: None,
                 title: "Chef".to_string(),
                 year: Some(2014),
                 source_platform: "imdb".to_string(),
@@ -1181,6 +1097,8 @@ mod tests {
             target_count: 0,
             preview_count: 1,
             items: vec![SyncPreviewItem {
+                selection_key: String::new(),
+                source_rated_at: None,
                 title: "Fear and Desire".to_string(),
                 year: Some(1953),
                 source_platform: "trakt".to_string(),

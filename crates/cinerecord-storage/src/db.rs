@@ -20,7 +20,7 @@ use crate::{
     StoragePaths,
     aggregation::{
         LIBRARY_PLATFORMS, aggregate_library_records, aggregate_wishlist_records, apply_paging,
-        compute_platform_diff, compute_wishlist_platform_diff, filter_by_search,
+        compute_platform_diff, compute_wishlist_platform_diff, filter_by_search, use_platform_values,
         filter_library_view_items, infer_identifiers,
         parse_date_string, sort_unified_items,
     },
@@ -188,6 +188,14 @@ async fn init_schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+
+    // Records already sent to CinePersona, and when to continue after its quota ran out.
+    for sql in [
+        "CREATE TABLE IF NOT EXISTS cinepersona_pushes (key TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, pushed_at TEXT NOT NULL);",
+        "CREATE TABLE IF NOT EXISTS cinepersona_resume (id INTEGER PRIMARY KEY CHECK (id = 1), resume_at TEXT NOT NULL);",
+    ] {
+        sqlx::query(sql).execute(pool).await?;
+    }
 
     // Create high-performance secondary indexes
     let indexes = [
@@ -804,6 +812,9 @@ pub async fn list_library_items_view_paginated(
     let base = get_or_compute_library_aggregated(pool).await?;
     let mut items = filter_library_view_items(base, platform_filter, selected_platforms);
     items = filter_by_search(items, search);
+    if let Some(platform) = platform_filter {
+        use_platform_values(&mut items, platform);
+    }
     sort_unified_items(&mut items, true);
     Ok(apply_paging(items, limit, offset))
 }
@@ -869,6 +880,7 @@ pub async fn get_library_diff(
         full_diff.items.retain(|item| item.title.to_lowercase().contains(&q_lower));
     }
 
+    full_diff.filtered_count = full_diff.items.len();
     full_diff.items = apply_paging(full_diff.items, limit, offset);
     Ok(full_diff)
 }
@@ -895,6 +907,7 @@ pub async fn get_wishlist_diff(
         full_diff.items.retain(|item| item.title.to_lowercase().contains(&q_lower));
     }
 
+    full_diff.filtered_count = full_diff.items.len();
     full_diff.items = apply_paging(full_diff.items, limit, offset);
     Ok(full_diff)
 }
@@ -961,6 +974,78 @@ pub async fn wishlist_view_counts(
         counts.insert(platform.to_string(), count);
     }
     Ok(counts)
+}
+
+/// Records sent to CinePersona: key -> (fingerprint, sent at).
+pub async fn list_cinepersona_pushes(
+    pool: &SqlitePool,
+) -> Result<std::collections::HashMap<String, (String, DateTime<Utc>)>> {
+    let rows = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT key, fingerprint, pushed_at FROM cinepersona_pushes",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(key, fingerprint, pushed_at)| {
+            let pushed_at = DateTime::parse_from_rfc3339(&pushed_at).ok()?;
+            Some((key, (fingerprint, pushed_at.with_timezone(&Utc))))
+        })
+        .collect())
+}
+
+pub async fn save_cinepersona_pushes<'a>(
+    pool: &SqlitePool,
+    pushes: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Result<()> {
+    let now = Utc::now().to_rfc3339();
+    let mut tx = pool.begin().await?;
+    for (key, fingerprint) in pushes {
+        sqlx::query("INSERT OR REPLACE INTO cinepersona_pushes (key, fingerprint, pushed_at) VALUES (?1, ?2, ?3)")
+            .bind(key)
+            .bind(fingerprint)
+            .bind(&now)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Forget what was sent, for example when switching to another CinePersona account.
+pub async fn clear_cinepersona_pushes(pool: &SqlitePool) -> Result<()> {
+    sqlx::query("DELETE FROM cinepersona_pushes").execute(pool).await?;
+    set_cinepersona_resume(pool, None).await
+}
+
+pub async fn set_cinepersona_resume(
+    pool: &SqlitePool,
+    resume_at: Option<DateTime<Utc>>,
+) -> Result<()> {
+    match resume_at {
+        Some(at) => {
+            sqlx::query("INSERT OR REPLACE INTO cinepersona_resume (id, resume_at) VALUES (1, ?1)")
+                .bind(at.to_rfc3339())
+                .execute(pool)
+                .await?
+        }
+        None => sqlx::query("DELETE FROM cinepersona_resume").execute(pool).await?,
+    };
+    Ok(())
+}
+
+/// Whether a paused import may continue. Clears the reminder, so it is reported once.
+pub async fn take_due_cinepersona_resume(pool: &SqlitePool) -> Result<bool> {
+    let resume_at =
+        sqlx::query_scalar::<_, String>("SELECT resume_at FROM cinepersona_resume WHERE id = 1")
+            .fetch_optional(pool)
+            .await?
+            .and_then(|value| DateTime::parse_from_rfc3339(&value).ok());
+    if resume_at.is_none_or(|at| at > Utc::now()) {
+        return Ok(false);
+    }
+    set_cinepersona_resume(pool, None).await?;
+    Ok(true)
 }
 
 pub async fn list_scheduled_tasks(pool: &SqlitePool) -> Result<Vec<ScheduledTask>> {

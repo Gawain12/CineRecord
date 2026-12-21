@@ -515,6 +515,12 @@ const i18n = {
         if (typeof renderTasks === 'function') renderTasks();
         if (typeof renderScheduledTasks === 'function') renderScheduledTasks();
         if (typeof renderPlatformGrid === 'function') renderPlatformGrid();
+        if (typeof state !== 'undefined') {
+            if (state.systemInfo) renderSystemInfo(state.systemInfo);
+            if (state.sync.preview?.items && state.sync.lastItems) {
+                renderSyncItems(state.sync.lastItems, state.sync.lastMode || 'preview');
+            }
+        }
     },
 
     /**
@@ -530,6 +536,7 @@ const i18n = {
      */
     applyTranslations() {
         const isEn = this.currentLang === 'en';
+        this.applyStaticText(isEn);
 
         // 1. Data attributes
         document.querySelectorAll('[data-i18n]').forEach(element => {
@@ -676,6 +683,9 @@ const i18n = {
         document.querySelectorAll('.rust-test-btn').forEach(btn => {
             btn.textContent = isEn ? '✅ Test' : '✅ 测试连接';
         });
+        document.querySelectorAll('.rust-credential-btn').forEach(btn => {
+            btn.textContent = isEn ? '🔑 Credentials' : '🔑 填写凭据';
+        });
         document.querySelectorAll('.rust-logout-btn').forEach(btn => {
             btn.textContent = isEn ? '🚪 Logout' : '🚪 退出连接';
         });
@@ -735,7 +745,9 @@ const i18n = {
             '🎯 Trakt': isEn ? '🎯 Trakt' : '🎯 Trakt',
             '🎬 TMDB': isEn ? '🎬 TMDB' : '🎬 TMDB',
             '🎨 CinePersona': isEn ? '🎨 CinePersona' : '🎨 CinePersona',
+            '🎬 Douban': isEn ? '🎬 Douban' : '🎬 豆瓣',
             '豆瓣': isEn ? 'Douban' : '豆瓣',
+            'Douban': isEn ? 'Douban' : '豆瓣',
             '全部平台': isEn ? 'All Platforms' : '全部平台',
             '全部类型': isEn ? 'All Types' : '全部类型',
             '电影': isEn ? 'Movies' : '电影',
@@ -756,7 +768,7 @@ const i18n = {
         if (runSyncBtn) runSyncBtn.innerHTML = `✨ ${isEn ? 'Execute Sync' : '执行同步'}`;
         const selectAllSync = document.getElementById('select-all-sync-btn');
         if (selectAllSync) selectAllSync.textContent = isEn ? 'Select All Executable' : '全选可执行';
-        const clearSync = document.getElementById('clear-sync-btn');
+        const clearSync = document.getElementById('clear-sync-selection-btn');
         if (clearSync) clearSync.textContent = isEn ? 'Clear' : '清空';
 
         const advToggleSpan = document.querySelector('#toggle-advanced-sync span:last-child');
@@ -797,7 +809,7 @@ const i18n = {
             defaultRatingToggle.appendChild(document.createTextNode(isEn ? ' Use default rating if unrated' : ' 未评分使用默认分'));
         }
 
-        const syncNote = document.querySelector('.rust-compact-note');
+        const syncNote = document.querySelector('#advanced-sync-options .rust-compact-note');
         if (syncNote) {
             syncNote.textContent = isEn
                 ? 'Preview uses local cache for speed; executing sync will refresh both platforms to prevent overwriting existing ratings.'
@@ -1014,6 +1026,9 @@ const i18n = {
         document.querySelectorAll('.rust-test-btn').forEach(btn => {
             btn.textContent = isEn ? '✅ Test' : '✅ 测试连接';
         });
+        document.querySelectorAll('.rust-credential-btn').forEach(btn => {
+            btn.textContent = isEn ? '🔑 Credentials' : '🔑 填写凭据';
+        });
         document.querySelectorAll('.rust-logout-btn').forEach(btn => {
             btn.textContent = isEn ? '🚪 Logout' : '🚪 退出连接';
         });
@@ -1075,9 +1090,9 @@ const i18n = {
         const dashTitle = document.querySelector('#tab-dashboard .content-header p');
         if (dashTitle) dashTitle.textContent = isEn ? 'Quickly check status and perform common actions' : '快速查看状态并执行常用操作';
         const dashLibBtn = document.querySelector('.dashboard-actions button[data-tab="data"]');
-        if (dashLibBtn) dashLibBtn.textContent = isEn ? '🔄 Refresh Library' : '🔄 刷新影片库';
+        if (dashLibBtn) dashLibBtn.textContent = isEn ? '📊 View Library' : '📊 查看影片库';
         const dashWishBtn = document.querySelector('.dashboard-actions button[data-tab="wishlist"]');
-        if (dashWishBtn) dashWishBtn.textContent = isEn ? '✨ Refresh Wishlist' : '✨ 刷新想看';
+        if (dashWishBtn) dashWishBtn.textContent = isEn ? '✨ View Wishlist' : '✨ 查看想看';
         const dashSetBtn = document.querySelector('.dashboard-actions button[data-tab="settings"]');
         if (dashSetBtn) dashSetBtn.textContent = isEn ? '⚙️ Settings & Backups' : '⚙️ 设置与备份';
 
@@ -1097,12 +1112,14 @@ const i18n = {
             if (el.children.length === 0 && el.textContent.trim()) {
                 if (isEn) {
                     el.textContent = el.textContent
-                        .replace(/在「数据」查看评分库与同步工具/g, 'View rating library & sync tools in Library')
+                        .replace(/第一次使用：先在「设置」连接豆瓣、IMDb 等平台/g, 'First time here? Connect Douban, IMDb and others in Settings')
+                        .replace(/在「数据」更新并查看评分库/g, 'Update and browse your ratings in Library')
                         .replace(/在「想看」聚合多平台片单/g, 'Aggregate multi-platform wishlists in Wishlist')
                         .replace(/在「设置」管理账户、备份与下载站点/g, 'Manage accounts, backups & sites in Settings');
                 } else {
                     el.textContent = el.textContent
-                        .replace(/View rating library & sync tools in Library/g, '在「数据」查看评分库与同步工具')
+                        .replace(/First time here\? Connect Douban, IMDb and others in Settings/g, '第一次使用：先在「设置」连接豆瓣、IMDb 等平台')
+                        .replace(/Update and browse your ratings in Library/g, '在「数据」更新并查看评分库')
                         .replace(/Aggregate multi-platform wishlists in Wishlist/g, '在「想看」聚合多平台片单')
                         .replace(/Manage accounts, backups & sites in Settings/g, '在「设置」管理账户、备份与下载站点');
                 }
@@ -1218,6 +1235,40 @@ const i18n = {
                 }
             });
         });
+    },
+
+    /**
+     * Translate static page text that has no dedicated rule above.
+     */
+    applyStaticText(isEn) {
+        const pairs = [
+            ['主记录站 (基准):', 'Source:'],
+            ['对比目标站:', 'Compare with:'],
+            ['🔴 目标站缺失待补', '🔴 Missing on target'],
+            ['🟡 评分不一致', '🟡 Different ratings'],
+            ['🟢 已完全对齐', '🟢 In sync'],
+            ['🟢 两站均已想看', '🟢 On both sites'],
+            ['全部对比 (', 'All ('],
+            ['🔍 去同步页预览这些条目', '🔍 Preview these in Sync'],
+            ['← 上一页', '← Previous'],
+            ['下一页 →', 'Next →'],
+            ['系统状态', 'System Status'],
+            ['📤 导入到 CinePersona', '📤 Import to CinePersona'],
+            ['🔌 测试并保存连接', '🔌 Test & Save'],
+            ['填好 API Key 后，可以把本地所有平台的记录一次导入 CinePersona。', 'Add an API key to import records from every platform stored here into CinePersona.'],
+            ['运行信息与本地存储位置，不显示密钥和 Cookie。', 'Runtime info and local storage paths. Keys and cookies are never shown.'],
+            ['刷新', 'Refresh'],
+            ['Cron 表达式（本地时间）', 'Cron expression (local time)'],
+        ];
+        const map = new Map(pairs.map(([zh, en]) => (isEn ? [zh, en] : [en, zh])));
+        const root = document.querySelector('.content-main');
+        if (!root) return;
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+            const node = walker.currentNode;
+            const text = node.textContent.trim();
+            if (map.has(text)) node.textContent = node.textContent.replace(text, map.get(text));
+        }
     },
 
     /**

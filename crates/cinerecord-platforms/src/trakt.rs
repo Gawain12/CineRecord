@@ -17,6 +17,7 @@ pub struct TraktClient {
     pub client_id: String,
     pub client_secret: Option<String>,
     pub access_token: Option<String>,
+    api_base: String,
 }
 
 impl TraktClient {
@@ -35,6 +36,7 @@ impl TraktClient {
             client_id,
             client_secret,
             access_token,
+            api_base: "https://api.trakt.tv".to_string(),
         }
     }
 
@@ -239,118 +241,101 @@ impl TraktClient {
         Ok(resp)
     }
 
-    pub async fn fetch_watched_movies(&self) -> Result<Vec<Value>> {
+    /// Fetch every page of a Trakt list endpoint. Without explicit paging Trakt only
+    /// returns the first 100 records.
+    async fn get_all_pages(&self, path: &str) -> Result<Vec<Value>> {
         let token = self
             .access_token
             .as_deref()
             .context("access_token required")?;
-        let url = "https://api.trakt.tv/sync/watched/movies?extended=full";
-        let res = self
-            .client
-            .get(url)
-            .header("Content-Type", "application/json")
-            .header("trakt-api-version", "2")
-            .header("trakt-api-key", &self.client_id)
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await?;
-        if !res.status().is_success() {
-            let status = res.status();
-            let text = res.text().await.unwrap_or_default();
-            anyhow::bail!("Trakt API error (status {status}): {text}");
+        let mut items = Vec::new();
+        let mut page = 1usize;
+        loop {
+            let page_param = page.to_string();
+            let res = self
+                .client
+                .get(format!("{}{path}", self.api_base))
+                .query(&[("page", page_param.as_str()), ("limit", "250")])
+                .header("Content-Type", "application/json")
+                .header("trakt-api-version", "2")
+                .header("trakt-api-key", &self.client_id)
+                .header("Authorization", format!("Bearer {token}"))
+                .send()
+                .await?;
+            if !res.status().is_success() {
+                let status = res.status();
+                let text = res.text().await.unwrap_or_default();
+                bail!("Trakt API error (status {status}): {text}");
+            }
+            // An endpoint that doesn't page returns everything at once, without this header.
+            let page_count = res
+                .headers()
+                .get("x-pagination-page-count")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(1);
+            let batch: Vec<Value> = res.json().await?;
+            let is_empty = batch.is_empty();
+            items.extend(batch);
+            if is_empty || page >= page_count {
+                return Ok(items);
+            }
+            page += 1;
         }
-        let resp: Vec<Value> = res.json().await?;
-        Ok(resp)
+    }
+
+    pub async fn fetch_watched_movies(&self) -> Result<Vec<Value>> {
+        self.get_all_pages("/sync/watched/movies?extended=full")
+            .await
     }
 
     pub async fn fetch_ratings_movies(&self) -> Result<Vec<Value>> {
-        let token = self
-            .access_token
-            .as_deref()
-            .context("access_token required")?;
-        let url = "https://api.trakt.tv/sync/ratings/movies";
-        let res = self
-            .client
-            .get(url)
-            .header("Content-Type", "application/json")
-            .header("trakt-api-version", "2")
-            .header("trakt-api-key", &self.client_id)
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
-            .await?;
-        if !res.status().is_success() {
-            let status = res.status();
-            let text = res.text().await.unwrap_or_default();
-            anyhow::bail!("Trakt API error (status {status}): {text}");
-        }
-        let resp: Vec<Value> = res.json().await?;
-        Ok(resp)
+        self.get_all_pages("/sync/ratings/movies").await
     }
 
     pub async fn fetch_watchlist(&self) -> Result<Vec<Value>> {
+        self.get_all_pages("/sync/watchlist/movies?extended=full")
+            .await
+    }
+
+    /// Write one movie, treating HTTP errors and "movie not found" replies as failures.
+    async fn post_movie(&self, path: &str, movie: Value) -> Result<Value> {
         let token = self
             .access_token
             .as_deref()
             .context("access_token required")?;
-        let url = "https://api.trakt.tv/sync/watchlist/movies?extended=full";
         let res = self
             .client
-            .get(url)
+            .post(format!("{}{path}", self.api_base))
             .header("Content-Type", "application/json")
             .header("trakt-api-version", "2")
             .header("trakt-api-key", &self.client_id)
             .header("Authorization", format!("Bearer {token}"))
+            .json(&json!({ "movies": [movie] }))
             .send()
             .await?;
         if !res.status().is_success() {
             let status = res.status();
             let text = res.text().await.unwrap_or_default();
-            anyhow::bail!("Trakt API error (status {status}): {text}");
+            bail!("Trakt API error (status {status}): {text}");
         }
-        let resp: Vec<Value> = res.json().await?;
-        Ok(resp)
+        let body: Value = res.json().await?;
+        let not_found = body
+            .pointer("/not_found/movies")
+            .and_then(|value| value.as_array())
+            .is_some_and(|movies| !movies.is_empty());
+        if not_found {
+            bail!("Trakt 找不到该影片");
+        }
+        Ok(body)
     }
 
     pub async fn sync_history(&self, movie_body: Value) -> Result<Value> {
-        let token = self
-            .access_token
-            .as_deref()
-            .context("access_token required")?;
-        let url = "https://api.trakt.tv/sync/history";
-        let resp: Value = self
-            .client
-            .post(url)
-            .header("Content-Type", "application/json")
-            .header("trakt-api-version", "2")
-            .header("trakt-api-key", &self.client_id)
-            .header("Authorization", format!("Bearer {token}"))
-            .json(&json!({ "movies": [movie_body] }))
-            .send()
-            .await?
-            .json()
-            .await?;
-        Ok(resp)
+        self.post_movie("/sync/history", movie_body).await
     }
 
     pub async fn sync_ratings(&self, movie_rating_body: Value) -> Result<Value> {
-        let token = self
-            .access_token
-            .as_deref()
-            .context("access_token required")?;
-        let url = "https://api.trakt.tv/sync/ratings";
-        let resp: Value = self
-            .client
-            .post(url)
-            .header("Content-Type", "application/json")
-            .header("trakt-api-version", "2")
-            .header("trakt-api-key", &self.client_id)
-            .header("Authorization", format!("Bearer {token}"))
-            .json(&json!({ "movies": [movie_rating_body] }))
-            .send()
-            .await?
-            .json()
-            .await?;
-        Ok(resp)
+        self.post_movie("/sync/ratings", movie_rating_body).await
     }
 }
 
@@ -552,7 +537,10 @@ pub async fn fetch_trakt_movies(
 ) -> Result<(FetchResult, Vec<MovieRecord>)> {
     let client = trakt_client(config)?;
     let watched = client.fetch_watched_movies().await?;
-    let ratings = client.fetch_ratings_movies().await.unwrap_or_default();
+    let ratings = client
+        .fetch_ratings_movies()
+        .await
+        .context("读取 Trakt 评分失败")?;
 
     let mut ratings_map = std::collections::HashMap::new();
     for r in ratings {
@@ -689,13 +677,21 @@ pub async fn sync_item_to_trakt(
         "ids": ids,
     });
 
-    let _ = client.sync_history(movie_obj.clone()).await?;
+    // Keep the original date; without it Trakt records the movie as watched right now.
+    let mut history_obj = movie_obj.clone();
+    if let Some(rated_at) = item.source_rated_at {
+        history_obj["watched_at"] = json!(rated_at.to_rfc3339());
+    }
+    client.sync_history(history_obj).await?;
 
     if let Some(rating) = item.source_rating {
         let rating_int = rating.round() as i64;
         let mut rating_obj = movie_obj.clone();
         rating_obj["rating"] = json!(rating_int.clamp(1, 10));
-        let _ = client.sync_ratings(rating_obj).await?;
+        if let Some(rated_at) = item.source_rated_at {
+            rating_obj["rated_at"] = json!(rated_at.to_rfc3339());
+        }
+        client.sync_ratings(rating_obj).await?;
     }
 
     Ok(SyncExecutionItem {
@@ -708,4 +704,69 @@ pub async fn sync_item_to_trakt(
         status: "success".to_string(),
         reason: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// Serve canned responses in order and return the requests received.
+    async fn serve(responses: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for response in responses {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut buffer = vec![0; 8192];
+                let size = stream.read(&mut buffer).await.unwrap();
+                requests.push(String::from_utf8_lossy(&buffer[..size]).to_string());
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+        (base, handle)
+    }
+
+    fn reply(headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n{headers}content-length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn test_client(api_base: String) -> TraktClient {
+        let mut client = TraktClient::new("id".into(), None, Some("token".into()));
+        client.api_base = api_base;
+        client
+    }
+
+    #[tokio::test]
+    async fn reads_every_page() {
+        let pages = "x-pagination-page-count: 2\r\n";
+        let (base, server) =
+            serve(vec![reply(pages, "[{\"n\":1},{\"n\":2}]"), reply(pages, "[{\"n\":3}]")]).await;
+        let items = test_client(base).fetch_watched_movies().await.unwrap();
+        assert_eq!(items.len(), 3);
+        let requests = server.await.unwrap();
+        assert!(requests[0].contains("extended=full&page=1&limit=250"));
+        assert!(requests[1].contains("page=2"));
+    }
+
+    #[tokio::test]
+    async fn stops_after_one_page_without_paging_header() {
+        let (base, server) = serve(vec![reply("", "[{\"n\":1}]")]).await;
+        let items = test_client(base).fetch_ratings_movies().await.unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(server.await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn movie_not_found_is_a_failure() {
+        let body = r#"{"added":{"movies":0},"not_found":{"movies":[{"title":"x"}]}}"#;
+        let (base, _server) = serve(vec![reply("", body)]).await;
+        assert!(test_client(base).sync_history(json!({})).await.is_err());
+    }
 }

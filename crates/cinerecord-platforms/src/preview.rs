@@ -257,6 +257,8 @@ pub fn build_sync_preview(
         };
 
         items.push(SyncPreviewItem {
+            selection_key: source_item.id.clone(),
+            source_rated_at: source_item.rated_at,
             title: source_item.title.clone(),
             year: source_item.year,
             source_platform: source_platform.to_string(),

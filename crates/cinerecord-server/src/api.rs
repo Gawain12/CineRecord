@@ -15,17 +15,19 @@ use cinerecord_core::{
     TaskStatus,
 };
 use cinerecord_jobs::{
+    cinepersona_import_running, run_cinepersona_import,
     run_fetch_platform, run_fetch_wishlist, run_import_legacy, run_platform_test, run_sync_execute,
     run_sync_preview,
 };
 use cinerecord_platforms::{
+    DEFAULT_CINEPERSONA_URL, test_cinepersona,
     complete_tmdb_auth, fetch_platform as fetch_platform_records,
     fetch_platform_wishlist as fetch_platform_wishlist_records, poll_trakt_device_auth,
     refresh_trakt_access_token, start_tmdb_auth, start_trakt_device_auth, sync_cookiecloud,
     validate_cookie_platform,
 };
 use cinerecord_storage::{
-    FriendBackup, count_library_groups, count_library_items, count_library_view_groups,
+    FriendBackup, clear_cinepersona_pushes, count_library_groups, count_library_items, count_library_view_groups,
     count_wishlist_groups, count_wishlist_items, delete_friend_backup, delete_scheduled_task,
     delete_task, get_friend_backup, get_scheduled_task, get_task, insert_task, library_view_counts,
     list_friend_backups, list_library_items_aggregated_paginated, list_library_items_paginated,
@@ -466,6 +468,7 @@ async fn logout_platform(
             next_config.cinepersona.api_key = None;
             next_config.cinepersona.username = None;
             next_config.cinepersona.email = None;
+            clear_cinepersona_pushes(&state.pool).await?;
         }
         _ => {
             return Err(ApiError::BadRequest(
@@ -589,517 +592,99 @@ struct CinePersonaTestRequest {
     api_key: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct CinePersonaSyncRequest {
-    base_url: Option<String>,
-    api_key: Option<String>,
-}
-
 async fn test_cinepersona_handler(
     State(state): State<AppState>,
     Json(payload): Json<CinePersonaTestRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let base_url = payload
-        .base_url
-        .or_else(|| {
-            let config = state.config.try_read().ok()?;
-            config.cinepersona.base_url.clone()
-        })
-        .unwrap_or_else(|| "https://cinepersona.com".to_string());
-    let base_url = base_url.trim_end_matches('/').to_string();
-
-    let api_key = payload.api_key.or_else(|| {
-        let config = state.config.try_read().ok()?;
-        config.cinepersona.api_key.clone()
-    });
-
-    let Some(api_key) = api_key else {
+    let mut config = state.config.read().await.clone();
+    let filled = |value: Option<String>| value.filter(|value| !value.trim().is_empty());
+    let previous_key = config.cinepersona.api_key.clone();
+    config.cinepersona.base_url = filled(payload.base_url)
+        .or(config.cinepersona.base_url)
+        .or_else(|| Some(DEFAULT_CINEPERSONA_URL.to_string()))
+        .map(|url| url.trim().trim_end_matches('/').to_string());
+    config.cinepersona.api_key = filled(payload.api_key)
+        .or(config.cinepersona.api_key)
+        .map(|key| key.trim().to_string());
+    if config.cinepersona.api_key.is_none() {
         return Err(ApiError::BadRequest("未填写 API Key".to_string()));
-    };
-
-    let client = reqwest::Client::new();
-    let response = client
-        .get(format!("{base_url}/open/v1/me"))
-        .header("Authorization", format!("Bearer {api_key}"))
-        .header("x-api-key", &api_key)
-        .header("User-Agent", "CineRecord/2.0")
-        .send()
-        .await
-        .map_err(|err| ApiError::BadRequest(format!("网络请求失败: {err}")))?;
-
-    if !response.status().is_success() {
-        let status = response.status();
-        let body_text = response.text().await.unwrap_or_default();
-        return Err(ApiError::BadRequest(format!("HTTP {status}: {body_text}")));
     }
 
-    let user_info: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|err| ApiError::BadRequest(format!("解析用户信息失败: {err}")))?;
-
-    let user_obj = user_info.get("user");
-    let username = user_obj
-        .and_then(|u| {
-            u.get("name")
-                .or_else(|| u.get("username"))
-                .or_else(|| u.get("displayName"))
-        })
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let email = user_obj
-        .and_then(|u| u.get("email"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-
-    // Save config
-    {
-        let mut config = state.config.write().await;
-        config.cinepersona.base_url = Some(base_url.clone());
-        config.cinepersona.api_key = Some(api_key.clone());
-        config.cinepersona.username = Some(username.clone());
-        config.cinepersona.email = Some(email.clone());
-        save_config(&state.paths, &config)
-            .await
-            .map_err(|err| ApiError::Internal(err.into()))?;
+    let result = test_cinepersona(&config.cinepersona).await?;
+    if !result.success {
+        return Err(ApiError::BadRequest(result.message));
     }
-
+    let username = result
+        .profile
+        .as_ref()
+        .and_then(|profile| profile.get("display_name"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    if previous_key != config.cinepersona.api_key {
+        // A new key may belong to another account that has none of these records yet.
+        clear_cinepersona_pushes(&state.pool).await?;
+    }
+    config.cinepersona.username = Some(username.clone());
+    config.cinepersona.email = None;
+    save_config(&state.paths, &config).await?;
+    *state.config.write().await = config;
     upsert_platform_state(
         &state.pool,
         "cinepersona",
         true,
-        Some("已连接至 CinePersona"),
-        Some(&user_info),
+        Some(&result.message),
+        result.profile.as_ref(),
     )
-    .await
-    .map_err(|err| ApiError::Internal(err.into()))?;
+    .await?;
 
-    Ok(Json(json!({
-        "ok": true,
-        "username": username,
-        "email": email
-    })))
+    Ok(Json(json!({ "ok": true, "username": username })))
 }
 
 async fn sync_cinepersona_handler(
     State(state): State<AppState>,
-    Json(payload): Json<CinePersonaSyncRequest>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let base_url = payload
-        .base_url
-        .or_else(|| {
-            let config = state.config.try_read().ok()?;
-            config.cinepersona.base_url.clone()
-        })
-        .unwrap_or_else(|| "https://cinepersona.com".to_string());
-    let base_url = base_url.trim_end_matches('/').to_string();
-
-    let api_key = payload.api_key.or_else(|| {
-        let config = state.config.try_read().ok()?;
-        config.cinepersona.api_key.clone()
-    });
-
-    let Some(api_key) = api_key else {
-        return Err(ApiError::BadRequest("未填写 API Key".to_string()));
-    };
-
-    let task = new_task(
-        "全量同步到 CinePersona".to_string(),
-        TaskKind::SyncExecute,
-        json!({
-            "target": "cinepersona",
-            "base_url": base_url,
-        }),
-    );
-    insert_task(&state.pool, &task).await?;
-    let task_id = task.id.clone();
-
-    tokio::spawn(async move {
-        let _ = sync_cinepersona_worker(state, task_id, base_url, api_key).await;
-    });
-
+    if state.config.read().await.cinepersona.api_key.is_none() {
+        return Err(ApiError::BadRequest(
+            "请先在「设置」连接 CinePersona".to_string(),
+        ));
+    }
+    if cinepersona_import_running() {
+        return Err(ApiError::BadRequest(
+            "导入正在进行中，请等它完成".to_string(),
+        ));
+    }
+    let task_id = start_cinepersona_import(state).await?;
     Ok(Json(json!({
         "success": true,
-        "task_id": task.id,
-        "message": "CinePersona 同步任务已启动"
+        "task_id": task_id,
+        "message": "已开始导入到 CinePersona"
     })))
 }
 
-async fn sync_cinepersona_worker(
-    state: AppState,
-    task_id: String,
-    base_url: String,
-    api_key: String,
-) -> anyhow::Result<()> {
-    let _ = update_task_status(
-        &state.pool,
-        &task_id,
-        TaskStatus::Running,
-        json!({ "phase": "aggregating", "message": "正在合并所有平台数据" }),
-    )
-    .await;
-
-    publish_event(
-        &state,
-        "log",
-        Some(task_id.clone()),
-        json!({
-            "message": "⏳ 正在合并所有平台数据……",
-            "level": "info"
-        }),
+pub async fn start_cinepersona_import(state: AppState) -> anyhow::Result<String> {
+    let task = new_task(
+        "导入到 CinePersona".to_string(),
+        TaskKind::SyncExecute,
+        json!({ "target": "cinepersona" }),
     );
-
-    let library_items = match cinerecord_storage::list_library_items(&state.pool, None).await {
-        Ok(items) => items,
-        Err(err) => {
-            let _ = update_task_status(
-                &state.pool,
-                &task_id,
-                TaskStatus::Failed,
-                json!({ "error": format!("读取本地影片失败: {err}") }),
-            )
-            .await;
-            publish_event(
-                &state,
-                "log",
-                Some(task_id.clone()),
-                json!({
-                    "message": format!("❌ 读取本地影片失败: {err}"),
-                    "level": "error"
-                }),
-            );
-            return Err(err);
+    insert_task(&state.pool, &task).await?;
+    let task_id = task.id.clone();
+    tokio::spawn(async move {
+        let config = state.config.read().await.clone();
+        if let Err(error) = run_cinepersona_import(
+            &state.pool,
+            &state.events,
+            &config,
+            &task.id,
+            std::time::Duration::from_secs(5),
+        )
+        .await
+        {
+            tracing::warn!("CinePersona import failed: {error}");
         }
-    };
-
-    let wishlist_items = match cinerecord_storage::list_wishlist_items(&state.pool, None).await {
-        Ok(items) => items,
-        Err(err) => {
-            publish_event(
-                &state,
-                "log",
-                None,
-                json!({
-                    "message": format!("❌ 读取本地想看失败: {err}"),
-                    "level": "error"
-                }),
-            );
-            return Err(err);
-        }
-    };
-
-    struct MergedItem {
-        title: String,
-        year: Option<i32>,
-        imdb: Option<String>,
-        tmdb: Option<i64>,
-        douban: Option<String>,
-        letterboxd: Option<String>,
-        trakt: Option<String>,
-        source_platform: String,
-        is_wishlist: bool,
-        rating: Option<f64>,
-        rated_at: Option<String>,
-    }
-
-    let get_movie_key = |record: &cinerecord_core::MovieRecord| -> String {
-        if let Some(ref imdb) = record.identifiers.imdb {
-            if imdb.starts_with("tt") {
-                return imdb.clone();
-            }
-        }
-        let title_clean = record.title.to_lowercase();
-        let year_str = record.year.map(|y| y.to_string()).unwrap_or_default();
-        format!("{title_clean}|{year_str}")
-    };
-
-    let get_wish_key = |record: &cinerecord_core::WishlistRecord| -> String {
-        if let Some(ref imdb) = record.identifiers.imdb {
-            if imdb.starts_with("tt") {
-                return imdb.clone();
-            }
-        }
-        let title_clean = record.title.to_lowercase();
-        let year_str = record.year.map(|y| y.to_string()).unwrap_or_default();
-        format!("{title_clean}|{year_str}")
-    };
-
-    let mut all_movies = std::collections::HashMap::new();
-
-    for record in library_items {
-        let key = get_movie_key(&record);
-        let entry = all_movies.entry(key).or_insert(MergedItem {
-            title: record.title.clone(),
-            year: record.year,
-            imdb: record.identifiers.imdb.clone(),
-            tmdb: record
-                .identifiers
-                .tmdb
-                .as_ref()
-                .and_then(|t| t.parse::<i64>().ok()),
-            douban: record.identifiers.douban.clone(),
-            letterboxd: record.identifiers.letterboxd.clone(),
-            trakt: record.identifiers.trakt.clone(),
-            source_platform: record.platform.clone(),
-            is_wishlist: false,
-            rating: record.rating,
-            rated_at: record.rated_at.map(|dt| dt.to_rfc3339()),
-        });
-        if entry.imdb.is_none() {
-            entry.imdb = record.identifiers.imdb.clone();
-        }
-        if entry.tmdb.is_none() {
-            entry.tmdb = record
-                .identifiers
-                .tmdb
-                .as_ref()
-                .and_then(|t| t.parse::<i64>().ok());
-        }
-        if entry.douban.is_none() {
-            entry.douban = record.identifiers.douban.clone();
-        }
-        if entry.letterboxd.is_none() {
-            entry.letterboxd = record.identifiers.letterboxd.clone();
-        }
-        if entry.trakt.is_none() {
-            entry.trakt = record.identifiers.trakt.clone();
-        }
-        if entry.rating.is_none() {
-            entry.rating = record.rating;
-        }
-        if entry.rated_at.is_none() {
-            entry.rated_at = record.rated_at.map(|dt| dt.to_rfc3339());
-        }
-    }
-
-    for record in wishlist_items {
-        let key = get_wish_key(&record);
-        let entry = all_movies.entry(key).or_insert(MergedItem {
-            title: record.title.clone(),
-            year: record.year,
-            imdb: record.identifiers.imdb.clone(),
-            tmdb: record
-                .identifiers
-                .tmdb
-                .as_ref()
-                .and_then(|t| t.parse::<i64>().ok()),
-            douban: record.identifiers.douban.clone(),
-            letterboxd: record.identifiers.letterboxd.clone(),
-            trakt: record.identifiers.trakt.clone(),
-            source_platform: record.platform.clone(),
-            is_wishlist: true,
-            rating: None,
-            rated_at: None,
-        });
-        if entry.imdb.is_none() {
-            entry.imdb = record.identifiers.imdb.clone();
-        }
-        if entry.tmdb.is_none() {
-            entry.tmdb = record
-                .identifiers
-                .tmdb
-                .as_ref()
-                .and_then(|t| t.parse::<i64>().ok());
-        }
-        if entry.douban.is_none() {
-            entry.douban = record.identifiers.douban.clone();
-        }
-        if entry.letterboxd.is_none() {
-            entry.letterboxd = record.identifiers.letterboxd.clone();
-        }
-        if entry.trakt.is_none() {
-            entry.trakt = record.identifiers.trakt.clone();
-        }
-    }
-
-    if all_movies.is_empty() {
-        publish_event(
-            &state,
-            "log",
-            None,
-            json!({
-                "message": "❌ 暂无合并数据，请先抓取各平台数据",
-                "level": "error"
-            }),
-        );
-        publish_event(
-            &state,
-            "cinepersona.sync.completed",
-            None,
-            json!({ "error": "No data" }),
-        );
-        return Ok(());
-    }
-
-    let mut sync_items = Vec::new();
-    for (_, entry) in all_movies {
-        let mut ids = json!({});
-        if let Some(imdb) = entry.imdb {
-            ids["imdb"] = json!(imdb);
-        }
-        if let Some(tmdb) = entry.tmdb {
-            ids["tmdb"] = json!(tmdb);
-        }
-        if let Some(douban) = entry.douban {
-            ids["douban"] = json!(douban);
-        }
-        if let Some(letterboxd) = entry.letterboxd {
-            ids["letterboxd"] = json!(letterboxd);
-        }
-        if let Some(trakt) = entry.trakt {
-            ids["trakt"] = json!(trakt);
-        }
-
-        let source = match entry.source_platform.to_lowercase().as_str() {
-            "douban" => "DOUBAN",
-            "imdb" => "IMDB",
-            "trakt" => "TRAKT",
-            "tmdb" => "TMDB",
-            "letterboxd" => "LETTERBOXD",
-            _ => "IMDB",
-        };
-        let status = if entry.is_wishlist {
-            "PLAN_TO_WATCH"
-        } else {
-            "WATCHED"
-        };
-        let date = entry
-            .rated_at
-            .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
-
-        sync_items.push(json!({
-            "ids": ids,
-            "activity": {
-                "source": source,
-                "status": status,
-                "rating": entry.rating,
-                "date": date,
-                "logDate": date
-            },
-            "fallback": {
-                "title": entry.title,
-                "year": entry.year
-            }
-        }));
-    }
-
-    let total = sync_items.len();
-    let batch_size = 500;
-    let chunks: Vec<_> = sync_items.chunks(batch_size).collect();
-    let batches = chunks.len();
-    let mut synced = 0;
-    let mut errors = 0;
-
-    publish_event(
-        &state,
-        "log",
-        None,
-        json!({
-            "message": format!("📦 共 {total} 条记录，分 {batches} 批推送至 CinePersona……"),
-            "level": "info"
-        }),
-    );
-
-    let client = reqwest::Client::new();
-    for (i, chunk) in chunks.iter().enumerate() {
-        let payload = json!({
-            "items": chunk,
-            "options": {
-                "strict": false
-            }
-        });
-
-        let response = client
-            .post(format!("{base_url}/open/v1/sync"))
-            .header("Authorization", format!("Bearer {api_key}"))
-            .header("x-api-key", &api_key)
-            .header("User-Agent", "CineRecord/2.0")
-            .json(&payload)
-            .send()
-            .await;
-
-        match response {
-            Ok(resp) => {
-                if resp.status().is_success() {
-                    let result: serde_json::Value = resp.json().await.unwrap_or_default();
-                    let s = result
-                        .get("synced")
-                        .and_then(|v| v.as_i64())
-                        .unwrap_or(chunk.len() as i64);
-                    let e = result.get("errors").and_then(|v| v.as_i64()).unwrap_or(0);
-                    synced += s;
-                    errors += e;
-                    publish_event(
-                        &state,
-                        "log",
-                        None,
-                        json!({
-                            "message": format!("✅ 第 {}/{} 批完成：synced={}, errors={}", i + 1, batches, s, e),
-                            "level": "info"
-                        }),
-                    );
-                } else {
-                    let status = resp.status();
-                    errors += chunk.len() as i64;
-                    publish_event(
-                        &state,
-                        "log",
-                        None,
-                        json!({
-                            "message": format!("❌ 第 {} 批失败 HTTP {status}", i + 1),
-                            "level": "error"
-                        }),
-                    );
-                }
-            }
-            Err(err) => {
-                errors += chunk.len() as i64;
-                publish_event(
-                    &state,
-                    "log",
-                    None,
-                    json!({
-                        "message": format!("❌ 第 {} 批异常: {err}", i + 1),
-                        "level": "error"
-                    }),
-                );
-            }
-        }
-    }
-
-    let summary =
-        format!("🎉 CinePersona 同步完成！共推送 {total} 条，synced={synced}, errors={errors}");
-    let _ = update_task_status(
-        &state.pool,
-        &task_id,
-        TaskStatus::Succeeded,
-        json!({
-            "total": total,
-            "synced": synced,
-            "errors": errors,
-            "message": &summary
-        }),
-    )
-    .await;
-    publish_event(
-        &state,
-        "log",
-        Some(task_id.clone()),
-        json!({
-            "message": summary,
-            "level": "success"
-        }),
-    );
-    publish_event(
-        &state,
-        "cinepersona.sync.completed",
-        Some(task_id),
-        json!({ "synced": synced, "errors": errors }),
-    );
-
-    Ok(())
+    });
+    Ok(task_id)
 }
 
 async fn export_cinepersona_csv_handler(

@@ -6,7 +6,9 @@ use cinerecord_core::{
     UnifiedMediaItem, UnifiedSourceEntry, WishlistRecord,
 };
 
-use crate::cache::{lookup_cached_douban_for_imdb, lookup_cached_imdb_for_douban};
+use crate::cache::{
+    lookup_cached_douban_for_imdb, lookup_cached_imdb_for_douban, lookup_cached_imdb_for_tmdb,
+};
 
 pub const LIBRARY_PLATFORMS: [&str; 6] = ["douban", "imdb", "trakt", "letterboxd", "tmdb", "cinepersona"];
 
@@ -299,11 +301,15 @@ pub fn filter_by_search(
     if q.trim().is_empty() {
         return items;
     }
-    let q_lower = q.to_lowercase();
+    let q_lower = q.trim().to_lowercase();
     items
         .into_iter()
         .filter(|item| {
             item.title.to_lowercase().contains(&q_lower)
+                || item
+                    .search_titles
+                    .iter()
+                    .any(|title| title.to_lowercase().contains(&q_lower))
                 || item
                     .original_title
                     .as_ref()
@@ -383,6 +389,7 @@ pub fn aggregate_library_records(records: Vec<MovieRecord>) -> Vec<UnifiedMediaI
                     genres: extract_genres(&record.raw_json),
                     country: extract_country(&record.raw_json),
                     duration: extract_duration(&record.raw_json),
+                    search_titles: Vec::new(),
                 };
                 groups.push(new_item);
                 groups.len() - 1
@@ -399,6 +406,9 @@ pub fn aggregate_library_records(records: Vec<MovieRecord>) -> Vec<UnifiedMediaI
             record.source_url.as_deref(),
         );
         merge_library_preference(entry, &record);
+        if !entry.search_titles.contains(&record.title) {
+            entry.search_titles.push(record.title.clone());
+        }
         push_unified_source(
             entry,
             UnifiedSourceEntry {
@@ -579,6 +589,7 @@ pub fn aggregate_wishlist_records(
                 genres: extract_genres(&record.raw_json),
                 country: extract_country(&record.raw_json),
                 duration: extract_duration(&record.raw_json),
+                search_titles: Vec::new(),
             });
         merge_unified_identifiers(&mut entry.identifiers, &record.identifiers);
         fill_unified_defaults(
@@ -607,6 +618,9 @@ pub fn aggregate_wishlist_records(
             entry.library_file_name = library_file_name.clone();
         }
         entry.library_matched = entry.library_matched || library_matched;
+        if !entry.search_titles.contains(&record.title) {
+            entry.search_titles.push(record.title.clone());
+        }
         push_unified_source(
             entry,
             UnifiedSourceEntry {
@@ -718,6 +732,16 @@ pub fn push_unified_source(entry: &mut UnifiedMediaItem, source: UnifiedSourceEn
     }
 }
 
+/// Show one platform's own rating and date instead of the merged values.
+pub fn use_platform_values(items: &mut [UnifiedMediaItem], platform: &str) {
+    for item in items {
+        if let Some(source) = item.sources.iter().find(|s| s.platform == platform) {
+            item.personal_rating = source.rating;
+            item.rated_at = source.rated_at;
+        }
+    }
+}
+
 pub fn sort_unified_items(items: &mut [UnifiedMediaItem], prefer_date: bool) {
     items.sort_by(|left, right| {
         if prefer_date {
@@ -775,6 +799,13 @@ pub fn unified_lookup_keys(
     if imdb.is_none() {
         if let Some(ref d) = douban {
             imdb = lookup_cached_imdb_for_douban(d);
+        }
+    }
+    // TMDB records carry only their own id, so without this they never join the same film
+    // from other platforms.
+    if imdb.is_none() {
+        if let Some(tmdb) = clean_string(identifiers.tmdb.as_deref()) {
+            imdb = lookup_cached_imdb_for_tmdb(&tmdb);
         }
     }
     if douban.is_none() {
@@ -875,7 +906,8 @@ pub fn extract_media_type(raw_json: &serde_json::Value) -> Option<String> {
     let value = json_string(
         raw_json,
         &["Type", "type", "Title Type", "media_type", "titleType"],
-    )?;
+    )
+    .or_else(|| json_string(raw_json.get("subject")?, &["type", "subtype"]))?;
     let lower = value.to_lowercase();
     if ["tv", "series", "show", "episode", "miniseries"]
         .iter()
@@ -892,6 +924,14 @@ pub fn extract_poster_url(raw_json: &serde_json::Value) -> Option<String> {
         &["Cover URL", "cover_url", "poster_url", "poster", "Cover"],
     ) {
         return Some(value);
+    }
+    if let Some(subject) = raw_json.get("subject") {
+        let pic = subject
+            .get("pic")
+            .and_then(|pic| json_string(pic, &["normal", "large"]));
+        if let Some(value) = pic.or_else(|| json_string(subject, &["cover_url"])) {
+            return Some(value);
+        }
     }
     if let Some(path) = json_string(raw_json, &["poster_path"]) {
         if path.starts_with("http://") || path.starts_with("https://") {
@@ -1400,6 +1440,7 @@ pub fn compute_platform_diff(
     });
 
     PlatformDiffResult {
+        filtered_count: items.len(),
         source_platform: source_platform.to_string(),
         target_platform: target_platform.to_string(),
         total_source,
@@ -1502,6 +1543,7 @@ pub fn compute_wishlist_platform_diff(
     });
 
     PlatformDiffResult {
+        filtered_count: items.len(),
         source_platform: source_platform.to_string(),
         target_platform: target_platform.to_string(),
         total_source,
@@ -1711,5 +1753,41 @@ mod tests {
 
         let synced = diff.items.iter().find(|i| i.category == "synced").unwrap();
         assert_eq!(synced.title, "星际穿越");
+    }
+
+    #[test]
+    fn reads_douban_subject_poster() {
+        let raw = serde_json::json!({"subject": {"pic": {"normal": "https://img/a.jpg"}}});
+        assert_eq!(extract_poster_url(&raw).as_deref(), Some("https://img/a.jpg"));
+    }
+
+    #[test]
+    fn merged_item_keeps_each_platform_title_and_rating() {
+        let record = |platform: &str, title: &str, rating: f64| MovieRecord {
+            id: format!("{platform}:1"),
+            platform: platform.to_string(),
+            title: title.to_string(),
+            year: Some(1954),
+            rating: Some(rating),
+            rated_at: None,
+            external_id: None,
+            source_url: None,
+            identifiers: MovieIdentifiers {
+                imdb: Some("tt0047478".to_string()),
+                ..MovieIdentifiers::default()
+            },
+            raw_json: serde_json::json!({}),
+        };
+        let items = aggregate_library_records(vec![
+            record("imdb", "Seven Samurai", 9.0),
+            record("douban", "七武士", 10.0),
+        ]);
+        assert_eq!(items.len(), 1);
+        let mut found = filter_by_search(items, Some("七武士"));
+        assert_eq!(found.len(), 1);
+        use_platform_values(&mut found, "douban");
+        assert_eq!(found[0].personal_rating, Some(10.0));
+        use_platform_values(&mut found, "imdb");
+        assert_eq!(found[0].personal_rating, Some(9.0));
     }
 }
