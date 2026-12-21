@@ -23,18 +23,27 @@ pub use sync::*;
 pub use tmdb::*;
 pub use trakt::*;
 
-pub async fn test_platform(
-    platform: &str,
-    config: &AppConfig,
-) -> Result<PlatformValidationResult> {
+pub async fn test_platform(platform: &str, config: &AppConfig) -> Result<PlatformValidationResult> {
     match platform {
         "tmdb" => test_tmdb(&config.platforms.tmdb).await,
         "trakt" => test_trakt(&config.platforms.trakt).await,
         "imdb" => validate_imdb_cookie(&config.platforms.imdb).await,
         "douban" => {
-            if let Some(_cookie) = config.platforms.douban.cookie.as_deref().filter(|c| !c.trim().is_empty()) {
+            if let Some(_cookie) = config
+                .platforms
+                .douban
+                .cookie
+                .as_deref()
+                .filter(|c| !c.trim().is_empty())
+            {
                 validate_douban_cookie(&config.platforms.douban).await
-            } else if let Some(user_id) = config.platforms.douban.user_id.as_deref().filter(|u| !u.trim().is_empty()) {
+            } else if let Some(user_id) = config
+                .platforms
+                .douban
+                .user_id
+                .as_deref()
+                .filter(|u| !u.trim().is_empty())
+            {
                 validate_douban_public_profile(user_id).await
             } else {
                 Ok(PlatformValidationResult {
@@ -118,7 +127,9 @@ pub async fn sync_cookiecloud(
         let (header, count) = build_cookie_header(&cookie_data, &keywords, allowed);
         let found_names = cookie_names_from_header(&header);
 
-        let has_required = required.iter().all(|req| found_names.iter().any(|name| name == req));
+        let has_required = required
+            .iter()
+            .all(|req| found_names.iter().any(|name| name == req));
 
         if count == 0 {
             missing.push(platform.to_string());
@@ -179,7 +190,9 @@ mod tests {
     #[test]
     fn detects_douban_login_jump_as_protection_page() {
         assert!(is_douban_protection_error("HTTP 403 Forbidden"));
-        assert!(is_douban_protection_error("https://sec.douban.com/something"));
+        assert!(is_douban_protection_error(
+            "https://sec.douban.com/something"
+        ));
         assert!(is_douban_protection_error("captcha required"));
         assert!(!is_douban_protection_error("connection reset by peer"));
     }
@@ -214,14 +227,8 @@ mod tests {
             refresh_before_sync: false,
         };
 
-        let preview = build_sync_preview(
-            "imdb",
-            "tmdb",
-            &source_items,
-            &target_items,
-            &req,
-        )
-        .unwrap();
+        let preview =
+            build_sync_preview("imdb", "tmdb", &source_items, &target_items, &req).unwrap();
 
         assert_eq!(preview.items.len(), 1);
         assert_eq!(preview.items[0].action, "new");
@@ -258,14 +265,7 @@ mod tests {
             refresh_before_sync: false,
         };
 
-        let preview = build_sync_preview(
-            "tmdb",
-            "trakt",
-            &[item.clone()],
-            &[item],
-            &req,
-        )
-        .unwrap();
+        let preview = build_sync_preview("tmdb", "trakt", &[item.clone()], &[item], &req).unwrap();
 
         assert_eq!(preview.items.len(), 1);
         assert_eq!(preview.items[0].action, "skip");
@@ -316,14 +316,8 @@ mod tests {
             refresh_before_sync: false,
         };
 
-        let preview = build_sync_preview(
-            "imdb",
-            "tmdb",
-            &[source_item],
-            &[target_item],
-            &req,
-        )
-        .unwrap();
+        let preview =
+            build_sync_preview("imdb", "tmdb", &[source_item], &[target_item], &req).unwrap();
 
         assert_eq!(preview.items.len(), 1);
         assert_eq!(preview.items[0].action, "skip");

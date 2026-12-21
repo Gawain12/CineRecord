@@ -131,7 +131,8 @@ pub async fn import_letterboxd_upload(
             })
         }
         "library" | "diary" => {
-            let items = dedupe_rewatches(parse_legacy_csv_reader(content.as_bytes(), "letterboxd")?);
+            let items =
+                dedupe_rewatches(parse_legacy_csv_reader(content.as_bytes(), "letterboxd")?);
             replace_library_items(pool, "letterboxd", &items).await?;
             update_platform_local_counts(pool, "letterboxd", Some(items.len()), None).await?;
             Ok(LibrarySnapshot {
@@ -193,7 +194,8 @@ pub fn parse_letterboxd_watchlist(reader: impl Read) -> Result<Vec<WishlistRecor
                 letterboxd: uri,
                 ..MovieIdentifiers::default()
             },
-            created_at: first_value(&map, &["Date"]).and_then(|value| parse_legacy_datetime(&value)),
+            created_at: first_value(&map, &["Date"])
+                .and_then(|value| parse_legacy_datetime(&value)),
             raw_json: serde_json::to_value(&map)?,
         });
     }
@@ -228,10 +230,22 @@ pub fn parse_legacy_csv_reader(reader: impl Read, platform: &str) -> Result<Vec<
         let rating = first_value(&map, &["Your Rating", "Rating", "rating"])
             .and_then(|value| value.parse::<f64>().ok())
             // Letterboxd rates on a 0.5–5 star scale; everything else here is out of 10.
-            .map(|value| if platform == "letterboxd" { value * 2.0 } else { value });
+            .map(|value| {
+                if platform == "letterboxd" {
+                    value * 2.0
+                } else {
+                    value
+                }
+            });
         let rated_at = first_value(
             &map,
-            &["Date Rated", "Watched Date", "watched_at", "rated_at", "Date"],
+            &[
+                "Date Rated",
+                "Watched Date",
+                "watched_at",
+                "rated_at",
+                "Date",
+            ],
         )
         .and_then(|value| parse_legacy_datetime(&value));
         let identifiers = MovieIdentifiers {
@@ -297,7 +311,8 @@ mod tests {
 2024-01-02,Heat,1995,https://boxd.it/a,4.5,,,2024-01-01\n\
 2024-03-02,Heat,1995,https://boxd.it/b,5,Yes,,2024-03-01\n\
 2024-02-02,Alien,1979,https://boxd.it/c,3,,,2024-02-01\n";
-        let items = dedupe_rewatches(parse_legacy_csv_reader(csv.as_bytes(), "letterboxd").unwrap());
+        let items =
+            dedupe_rewatches(parse_legacy_csv_reader(csv.as_bytes(), "letterboxd").unwrap());
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].title, "Heat");
         assert_eq!(items[0].rating, Some(10.0));
@@ -310,7 +325,10 @@ mod tests {
         let items = parse_letterboxd_watchlist(csv.as_bytes()).unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].year, Some(1984));
-        assert_eq!(items[0].identifiers.letterboxd.as_deref(), Some("https://boxd.it/x"));
+        assert_eq!(
+            items[0].identifiers.letterboxd.as_deref(),
+            Some("https://boxd.it/x")
+        );
         assert!(parse_letterboxd_watchlist("a,b\n1,2\n".as_bytes()).is_err());
     }
 }

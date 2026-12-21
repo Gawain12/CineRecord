@@ -1,15 +1,11 @@
-use std::{
-    collections::HashMap,
-    sync::RwLock,
-    time::Duration,
-};
+use std::{collections::HashMap, sync::RwLock, time::Duration};
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use cinerecord_core::{
-    AppConfig, MediaServerItem, MovieRecord, PlatformDescriptor, PlatformDiffResult, PlatformStatus,
-    ScheduledTask, ScheduledTaskLog, SyncTask, TaskKind, TaskStatus, UnifiedMediaItem,
-    WishlistRecord,
+    AppConfig, MediaServerItem, MovieRecord, PlatformDescriptor, PlatformDiffResult,
+    PlatformStatus, ScheduledTask, ScheduledTaskLog, SyncTask, TaskKind, TaskStatus,
+    UnifiedMediaItem, WishlistRecord,
 };
 use sqlx::{
     ConnectOptions, Row, SqlitePool,
@@ -20,9 +16,9 @@ use crate::{
     StoragePaths,
     aggregation::{
         LIBRARY_PLATFORMS, aggregate_library_records, aggregate_wishlist_records, apply_paging,
-        compute_platform_diff, compute_wishlist_platform_diff, filter_by_search, use_platform_values,
-        filter_library_view_items, infer_identifiers,
-        parse_date_string, sort_unified_items,
+        compute_platform_diff, compute_wishlist_platform_diff, filter_by_search,
+        filter_library_view_items, infer_identifiers, parse_date_string, sort_unified_items,
+        use_platform_values,
     },
     cache::init_id_mapping_cache,
 };
@@ -301,7 +297,8 @@ pub async fn list_platforms(
             "trakt",
             "Trakt",
             "oauth",
-            config.platforms.trakt.client_id.is_some() && config.platforms.trakt.access_token.is_some(),
+            config.platforms.trakt.client_id.is_some()
+                && config.platforms.trakt.access_token.is_some(),
             true,
             true,
         ),
@@ -385,7 +382,11 @@ pub async fn list_platforms(
                             last_fetch_at,
                             token_expires_at,
                             message,
-                            profile: if config_present && !is_expired { state.profile } else { None },
+                            profile: if config_present && !is_expired {
+                                state.profile
+                            } else {
+                                None
+                            },
                         }
                     }
                     None => {
@@ -748,9 +749,7 @@ pub async fn count_wishlist_items(pool: &SqlitePool, platform: Option<&str>) -> 
     Ok(row.get("count"))
 }
 
-async fn get_or_compute_library_aggregated(
-    pool: &SqlitePool,
-) -> Result<Vec<UnifiedMediaItem>> {
+async fn get_or_compute_library_aggregated(pool: &SqlitePool) -> Result<Vec<UnifiedMediaItem>> {
     {
         let state = aggregation_state().read().unwrap();
         if let Some(ref cached) = state.cached_library {
@@ -870,14 +869,21 @@ pub async fn get_library_diff(
     let source_records = list_library_items(pool, Some(source_platform)).await?;
     let target_records = list_library_items(pool, Some(target_platform)).await?;
 
-    let mut full_diff = compute_platform_diff(source_records, target_records, source_platform, target_platform);
+    let mut full_diff = compute_platform_diff(
+        source_records,
+        target_records,
+        source_platform,
+        target_platform,
+    );
 
     if let Some(category) = category_filter.filter(|c| !c.is_empty() && *c != "all") {
         full_diff.items.retain(|item| item.category == category);
     }
     if let Some(q) = search.filter(|s| !s.trim().is_empty()) {
         let q_lower = q.to_lowercase();
-        full_diff.items.retain(|item| item.title.to_lowercase().contains(&q_lower));
+        full_diff
+            .items
+            .retain(|item| item.title.to_lowercase().contains(&q_lower));
     }
 
     full_diff.filtered_count = full_diff.items.len();
@@ -897,14 +903,21 @@ pub async fn get_wishlist_diff(
     let source_records = list_wishlist_items(pool, Some(source_platform)).await?;
     let target_records = list_wishlist_items(pool, Some(target_platform)).await?;
 
-    let mut full_diff = compute_wishlist_platform_diff(source_records, target_records, source_platform, target_platform);
+    let mut full_diff = compute_wishlist_platform_diff(
+        source_records,
+        target_records,
+        source_platform,
+        target_platform,
+    );
 
     if let Some(category) = category_filter.filter(|c| !c.is_empty() && *c != "all") {
         full_diff.items.retain(|item| item.category == category);
     }
     if let Some(q) = search.filter(|s| !s.trim().is_empty()) {
         let q_lower = q.to_lowercase();
-        full_diff.items.retain(|item| item.title.to_lowercase().contains(&q_lower));
+        full_diff
+            .items
+            .retain(|item| item.title.to_lowercase().contains(&q_lower));
     }
 
     full_diff.filtered_count = full_diff.items.len();
@@ -1014,7 +1027,9 @@ pub async fn save_cinepersona_pushes<'a>(
 
 /// Forget what was sent, for example when switching to another CinePersona account.
 pub async fn clear_cinepersona_pushes(pool: &SqlitePool) -> Result<()> {
-    sqlx::query("DELETE FROM cinepersona_pushes").execute(pool).await?;
+    sqlx::query("DELETE FROM cinepersona_pushes")
+        .execute(pool)
+        .await?;
     set_cinepersona_resume(pool, None).await
 }
 
@@ -1029,7 +1044,11 @@ pub async fn set_cinepersona_resume(
                 .execute(pool)
                 .await?
         }
-        None => sqlx::query("DELETE FROM cinepersona_resume").execute(pool).await?,
+        None => {
+            sqlx::query("DELETE FROM cinepersona_resume")
+                .execute(pool)
+                .await?
+        }
     };
     Ok(())
 }

@@ -28,14 +28,18 @@ pub async fn validate_imdb_cookie(
         .get(url)
         .header("User-Agent", browser_user_agent())
         .header("Cookie", cookie)
-        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        .header(
+            "Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
         .send()
         .await
         .with_context(|| format!("failed to connect to IMDb at {url}"))?;
 
     let status = resp.status();
     let final_url = resp.url().to_string();
-    if !status.is_success() || final_url.contains("/registration/") || final_url.contains("/signin") {
+    if !status.is_success() || final_url.contains("/registration/") || final_url.contains("/signin")
+    {
         return Ok(PlatformValidationResult {
             platform: "imdb".to_string(),
             success: false,
@@ -72,7 +76,9 @@ pub async fn validate_imdb_cookie(
 fn extract_imdb_user_id_from_html(html: &str) -> Option<String> {
     if let Some(pos) = html.find("/user/ur") {
         let after = &html[pos + 6..];
-        let end = after.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(after.len());
+        let end = after
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(after.len());
         let id = &after[..end];
         if id.starts_with("ur") && id.len() > 4 {
             return Some(id.to_string());
@@ -154,9 +160,7 @@ pub async fn fetch_imdb_rated_movies(
             .await?;
 
         let body: Value = resp.json().await?;
-        let user_ratings = body
-            .get("data")
-            .and_then(|d| d.get("userRatings"));
+        let user_ratings = body.get("data").and_then(|d| d.get("userRatings"));
 
         let edges = user_ratings
             .and_then(|r| r.get("edges"))
@@ -194,7 +198,9 @@ pub async fn fetch_imdb_rated_movies(
                 .and_then(|v| v.as_i64())
                 .map(|y| y as i32);
             let user_rating = node.get("userRating");
-            let rating = user_rating.and_then(|v| v.get("value")).and_then(|v| v.as_f64());
+            let rating = user_rating
+                .and_then(|v| v.get("value"))
+                .and_then(|v| v.as_f64());
             let rated_at = user_rating
                 .and_then(|v| v.get("date"))
                 .and_then(|v| v.as_str())
@@ -369,11 +375,7 @@ fn imdb_watchlist_record_from_value(val: &Value) -> Option<WishlistRecord> {
     })
 }
 
-pub async fn rate_imdb_title(
-    cookie_header: &str,
-    imdb_id: &str,
-    rating: i32,
-) -> Result<()> {
+pub async fn rate_imdb_title(cookie_header: &str, imdb_id: &str, rating: i32) -> Result<()> {
     let client = Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()?;

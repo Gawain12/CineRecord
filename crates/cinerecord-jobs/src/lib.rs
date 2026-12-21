@@ -10,8 +10,8 @@ use cinerecord_core::{
     TaskStatus,
 };
 use cinerecord_platforms::{
-    CinePersonaActivity, PushStatus, build_sync_preview, execute_sync_with_progress, fetch_platform,
-    fetch_platform_wishlist, push_cinepersona_items, test_platform,
+    CinePersonaActivity, PushStatus, build_sync_preview, execute_sync_with_progress,
+    fetch_platform, fetch_platform_wishlist, push_cinepersona_items, test_platform,
 };
 use cinerecord_storage::{
     StoragePaths, add_scheduled_task_log, complete_scheduled_task_run, get_scheduled_task,
@@ -294,7 +294,8 @@ async fn validate_sync_platforms(
         if target == "douban" {
             let cookie = config.platforms.douban.cookie.as_deref().unwrap_or("");
             let has_ck = cinerecord_platforms::douban_ck_from_cookie(cookie).is_some();
-            let has_dbcl2 = cinerecord_platforms::extract_douban_user_id_from_cookie(cookie).is_some();
+            let has_dbcl2 =
+                cinerecord_platforms::extract_douban_user_id_from_cookie(cookie).is_some();
             if !has_ck || !has_dbcl2 {
                 return Err(anyhow::anyhow!(
                     "豆瓣未登录或写入凭据缺失（缺少 dbcl2/ck Cookie），请先在“设置”中重新绑定完整 Cookie。"
@@ -931,7 +932,10 @@ async fn run_cinepersona_sync_task(
     let describe = |status: &PushStatus| match status {
         PushStatus::Submitted => ("success", "已提交，CinePersona 正在处理".to_string()),
         PushStatus::Failed(reason) => ("failed", format!("提交失败：{reason}")),
-        PushStatus::Deferred => ("skipped", "CinePersona 今日额度已用完，请明天再同步".to_string()),
+        PushStatus::Deferred => (
+            "skipped",
+            "CinePersona 今日额度已用完，请明天再同步".to_string(),
+        ),
     };
     let report = push_cinepersona_items(&config.cinepersona, &payloads, |range, status| {
         let (status, reason) = describe(status);

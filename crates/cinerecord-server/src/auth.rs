@@ -75,7 +75,11 @@ fn is_public_path(path: &str) -> bool {
         || path.starts_with("/static/")
 }
 
-pub async fn require_login(State(state): State<AppState>, request: Request, next: Next) -> Response {
+pub async fn require_login(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
     let Some(auth) = state.server_auth.as_ref() else {
         return next.run(request).await;
     };
@@ -159,7 +163,11 @@ fn constant_time_eq(a: &str, b: &str) -> bool {
 fn render_login_page(error: Option<&str>, username: &str) -> String {
     let username = html_escape(username);
     // Focus the field the user most likely needs to fill next.
-    let (user_focus, pass_focus) = if username.is_empty() { (" autofocus", "") } else { ("", " autofocus") };
+    let (user_focus, pass_focus) = if username.is_empty() {
+        (" autofocus", "")
+    } else {
+        ("", " autofocus")
+    };
     let error_html = error
         .map(|message| format!(r#"<div class="error">{message}</div>"#))
         .unwrap_or_default();

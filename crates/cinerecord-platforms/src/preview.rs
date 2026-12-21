@@ -7,9 +7,7 @@ use std::collections::HashMap;
 pub fn supports_sync_pair(source: &str, target: &str) -> bool {
     let valid_sources = ["tmdb", "trakt", "imdb", "douban", "letterboxd"];
     let valid_targets = ["tmdb", "trakt", "imdb", "douban", "cinepersona"];
-    source != target
-        && valid_sources.contains(&source)
-        && valid_targets.contains(&target)
+    source != target && valid_sources.contains(&source) && valid_targets.contains(&target)
 }
 
 pub fn identifier_keys(
@@ -18,9 +16,21 @@ pub fn identifier_keys(
     year: Option<i32>,
 ) -> Vec<String> {
     let mut keys = Vec::new();
-    let mut imdb = identifiers.imdb.as_deref().filter(|s| !s.trim().is_empty()).map(ToOwned::to_owned);
-    let mut douban = identifiers.douban.as_deref().filter(|s| !s.trim().is_empty()).map(ToOwned::to_owned);
-    let mut tmdb = identifiers.tmdb.as_deref().filter(|s| !s.trim().is_empty()).map(ToOwned::to_owned);
+    let mut imdb = identifiers
+        .imdb
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(ToOwned::to_owned);
+    let mut douban = identifiers
+        .douban
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(ToOwned::to_owned);
+    let mut tmdb = identifiers
+        .tmdb
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(ToOwned::to_owned);
 
     if imdb.is_none() {
         if let Some(ref d) = douban {
@@ -50,13 +60,21 @@ pub fn identifier_keys(
     if let Some(ref tm) = tmdb {
         keys.push(format!("tmdb:{tm}"));
     }
-    if let Some(trakt) = identifiers.trakt.as_deref().filter(|s| !s.trim().is_empty()) {
+    if let Some(trakt) = identifiers
+        .trakt
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         keys.push(format!("trakt:{trakt}"));
     }
     if let Some(ref d) = douban {
         keys.push(format!("douban:{d}"));
     }
-    if let Some(letterboxd) = identifiers.letterboxd.as_deref().filter(|s| !s.trim().is_empty()) {
+    if let Some(letterboxd) = identifiers
+        .letterboxd
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         keys.push(format!("letterboxd:{letterboxd}"));
     }
     if !title.trim().is_empty() {
@@ -117,7 +135,10 @@ pub fn resolve_target_linking_id(
                     .as_deref()
                     .and_then(cinerecord_storage::lookup_cached_tmdb_for_douban)
             }),
-        "trakt" => identifiers.trakt.clone().or_else(|| identifiers.imdb.clone()),
+        "trakt" => identifiers
+            .trakt
+            .clone()
+            .or_else(|| identifiers.imdb.clone()),
         "imdb" => identifiers
             .imdb
             .clone()
@@ -232,7 +253,10 @@ pub fn build_sync_preview(
             if target_platform == "imdb" && target_linking_id.is_none() {
                 ("skip".to_string(), Some("未解析到目标 IMDb ID".to_string()))
             } else if !is_valid_rating(effective_source_rating) {
-                ("skip".to_string(), Some("源记录无评分且未设置默认评分".to_string()))
+                (
+                    "skip".to_string(),
+                    Some("源记录无评分且未设置默认评分".to_string()),
+                )
             } else {
                 ("new".to_string(), None)
             }
@@ -240,20 +264,32 @@ pub fn build_sync_preview(
             if request.overwrite {
                 if is_valid_rating(effective_source_rating) {
                     if ratings_match(effective_source_rating, target_existing_rating) {
-                        ("skip".to_string(), Some("目标平台已存在相同评分".to_string()))
+                        (
+                            "skip".to_string(),
+                            Some("目标平台已存在相同评分".to_string()),
+                        )
                     } else {
                         ("overwrite".to_string(), None)
                     }
                 } else {
-                    ("skip".to_string(), Some("源平台无评分且未指定默认评分".to_string()))
+                    (
+                        "skip".to_string(),
+                        Some("源平台无评分且未指定默认评分".to_string()),
+                    )
                 }
             } else if target_existing_rating.is_none() && is_valid_rating(effective_source_rating) {
                 ("overwrite".to_string(), None)
             } else {
-                ("skip".to_string(), Some("目标平台已有评分且未开启覆盖".to_string()))
+                (
+                    "skip".to_string(),
+                    Some("目标平台已有评分且未开启覆盖".to_string()),
+                )
             }
         } else {
-            ("skip".to_string(), Some("目标平台已存在该影视 (仅同步新增已开启)".to_string()))
+            (
+                "skip".to_string(),
+                Some("目标平台已存在该影视 (仅同步新增已开启)".to_string()),
+            )
         };
 
         items.push(SyncPreviewItem {

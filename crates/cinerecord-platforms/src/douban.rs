@@ -66,13 +66,17 @@ pub fn is_douban_protection_error(err_str: &str) -> bool {
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 
-pub fn extract_douban_profile_from_cookie(cookie: &str) -> (Option<String>, Option<String>, Option<String>) {
+pub fn extract_douban_profile_from_cookie(
+    cookie: &str,
+) -> (Option<String>, Option<String>, Option<String>) {
     let mut user_id = extract_douban_user_id_from_cookie(cookie);
     let mut display_name = None;
     let mut avatar = None;
 
     for part in cookie.split(';') {
-        let Some((k, v)) = part.split_once('=') else { continue };
+        let Some((k, v)) = part.split_once('=') else {
+            continue;
+        };
         let k = k.trim();
         let v = v.trim().trim_matches('"');
         if k == "talionusr" {
@@ -168,9 +172,7 @@ pub async fn validate_douban_cookie(
     }
 }
 
-pub async fn validate_douban_public_profile(
-    user_id: &str,
-) -> Result<PlatformValidationResult> {
+pub async fn validate_douban_public_profile(user_id: &str) -> Result<PlatformValidationResult> {
     let snapshot = fetch_douban_public_snapshot(user_id).await?;
     let profile_data = json!({
         "user_id": snapshot.user_id,
@@ -184,7 +186,11 @@ pub async fn validate_douban_public_profile(
         "profile_link": format!("https://movie.douban.com/people/{user_id}/"),
     });
     let name = snapshot.display_name.as_deref().unwrap_or(user_id);
-    let count_msg = format!("{} 部看过，{} 部想看", snapshot.watched_count.unwrap_or(0), snapshot.wishlist_count.unwrap_or(0));
+    let count_msg = format!(
+        "{} 部看过，{} 部想看",
+        snapshot.watched_count.unwrap_or(0),
+        snapshot.wishlist_count.unwrap_or(0)
+    );
     Ok(PlatformValidationResult {
         platform: "douban".to_string(),
         success: true,
@@ -262,7 +268,10 @@ pub async fn fetch_douban_movies(
     config: &CookiePlatformConfig,
 ) -> Result<(FetchResult, Vec<MovieRecord>)> {
     let cookie = config.cookie.as_deref().filter(|c| !c.trim().is_empty());
-    let user_id = config.user_id.as_deref().context("Douban user_id is required")?;
+    let user_id = config
+        .user_id
+        .as_deref()
+        .context("Douban user_id is required")?;
 
     let records = if let Some(cookie_str) = cookie {
         fetch_douban_interest_movie_records(user_id, cookie_str, "done").await?
@@ -285,7 +294,10 @@ pub async fn fetch_douban_wishlist(
     config: &CookiePlatformConfig,
 ) -> Result<(Value, Vec<WishlistRecord>)> {
     let cookie = config.cookie.as_deref().filter(|c| !c.trim().is_empty());
-    let user_id = config.user_id.as_deref().context("Douban user_id is required")?;
+    let user_id = config
+        .user_id
+        .as_deref()
+        .context("Douban user_id is required")?;
 
     let records = if let Some(cookie_str) = cookie {
         fetch_douban_interest_wishlist_records(user_id, cookie_str, "mark").await?
@@ -495,21 +507,21 @@ fn parse_douban_datetime(text: &str) -> Option<DateTime<Utc>> {
 
 fn douban_movie_record_from_interest(interest: &Value) -> Option<MovieRecord> {
     let subject = interest.get("subject")?;
-    let douban_id = subject
-        .get("id")
-        .and_then(|v| v.as_str().map(ToOwned::to_owned).or_else(|| v.as_i64().map(|n| n.to_string())))?;
+    let douban_id = subject.get("id").and_then(|v| {
+        v.as_str()
+            .map(ToOwned::to_owned)
+            .or_else(|| v.as_i64().map(|n| n.to_string()))
+    })?;
     let title = subject
         .get("title")
         .and_then(|v| v.as_str())
         .unwrap_or("Unknown")
         .to_string();
-    let year = subject
-        .get("year")
-        .and_then(|v| {
-            v.as_str()
-                .and_then(|y| y.parse::<i32>().ok())
-                .or_else(|| v.as_i64().map(|y| y as i32))
-        });
+    let year = subject.get("year").and_then(|v| {
+        v.as_str()
+            .and_then(|y| y.parse::<i32>().ok())
+            .or_else(|| v.as_i64().map(|y| y as i32))
+    });
     let raw_rating = interest
         .get("rating")
         .and_then(|r| r.get("value"))
@@ -548,21 +560,21 @@ fn douban_movie_record_from_interest(interest: &Value) -> Option<MovieRecord> {
 
 fn douban_wishlist_record_from_interest(interest: &Value) -> Option<WishlistRecord> {
     let subject = interest.get("subject")?;
-    let douban_id = subject
-        .get("id")
-        .and_then(|v| v.as_str().map(ToOwned::to_owned).or_else(|| v.as_i64().map(|n| n.to_string())))?;
+    let douban_id = subject.get("id").and_then(|v| {
+        v.as_str()
+            .map(ToOwned::to_owned)
+            .or_else(|| v.as_i64().map(|n| n.to_string()))
+    })?;
     let title = subject
         .get("title")
         .and_then(|v| v.as_str())
         .unwrap_or("Unknown")
         .to_string();
-    let year = subject
-        .get("year")
-        .and_then(|v| {
-            v.as_str()
-                .and_then(|y| y.parse::<i32>().ok())
-                .or_else(|| v.as_i64().map(|y| y as i32))
-        });
+    let year = subject.get("year").and_then(|v| {
+        v.as_str()
+            .and_then(|y| y.parse::<i32>().ok())
+            .or_else(|| v.as_i64().map(|y| y as i32))
+    });
     let created_at = interest
         .get("create_time")
         .and_then(|t| t.as_str())
@@ -603,8 +615,12 @@ fn parse_douban_public_items_page(html: &str) -> (Vec<MovieRecord>, usize) {
     for item_elem in document.select(&item_sel) {
         count += 1;
         let link_elem = item_elem.select(&title_sel).next();
-        let title_raw = link_elem.map(|e| e.text().collect::<String>()).unwrap_or_default();
-        let href = link_elem.and_then(|e| e.value().attr("href")).unwrap_or_default();
+        let title_raw = link_elem
+            .map(|e| e.text().collect::<String>())
+            .unwrap_or_default();
+        let href = link_elem
+            .and_then(|e| e.value().attr("href"))
+            .unwrap_or_default();
 
         let douban_id = href
             .split('/')
@@ -705,8 +721,12 @@ fn parse_douban_public_wishlist_page(html: &str) -> (Vec<WishlistRecord>, usize)
     for item_elem in document.select(&item_sel) {
         count += 1;
         let link_elem = item_elem.select(&title_sel).next();
-        let title_raw = link_elem.map(|e| e.text().collect::<String>()).unwrap_or_default();
-        let href = link_elem.and_then(|e| e.value().attr("href")).unwrap_or_default();
+        let title_raw = link_elem
+            .map(|e| e.text().collect::<String>())
+            .unwrap_or_default();
+        let href = link_elem
+            .and_then(|e| e.value().attr("href"))
+            .unwrap_or_default();
 
         let douban_id = href
             .split('/')
@@ -842,7 +862,10 @@ pub async fn mark_douban_collect(
         .post(&url)
         .header("User-Agent", browser_user_agent())
         .header("Cookie", cookie_header)
-        .header("Referer", format!("https://movie.douban.com/subject/{douban_id}/"))
+        .header(
+            "Referer",
+            format!("https://movie.douban.com/subject/{douban_id}/"),
+        )
         .form(&form)
         .send()
         .await?;

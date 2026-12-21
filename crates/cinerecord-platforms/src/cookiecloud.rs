@@ -53,7 +53,10 @@ pub struct CookieCloudSyncResult {
 pub fn cookie_names_from_header(cookie_header: &str) -> Vec<String> {
     cookie_header
         .split(';')
-        .filter_map(|part| part.split_once('=').map(|(name, _)| name.trim().to_string()))
+        .filter_map(|part| {
+            part.split_once('=')
+                .map(|(name, _)| name.trim().to_string())
+        })
         .filter(|name| !name.is_empty())
         .collect()
 }
@@ -93,11 +96,7 @@ pub fn normalize_cookiecloud_host(host: &str) -> Result<String> {
     }
 }
 
-pub async fn request_cookiecloud_payload(
-    host: &str,
-    uuid: &str,
-    password: &str,
-) -> Result<Value> {
+pub async fn request_cookiecloud_payload(host: &str, uuid: &str, password: &str) -> Result<Value> {
     let url = format!("{host}/get/{uuid}");
     let client = Client::builder()
         .timeout(std::time::Duration::from_secs(15))
@@ -117,7 +116,8 @@ pub async fn request_cookiecloud_payload(
 
     if let Some(encrypted_data) = body.get("encrypted").and_then(|v| v.as_str()) {
         let decrypted = decrypt_cookiecloud_data(encrypted_data, uuid, password)?;
-        return serde_json::from_str(&decrypted).context("failed to parse decrypted CookieCloud JSON");
+        return serde_json::from_str(&decrypted)
+            .context("failed to parse decrypted CookieCloud JSON");
     }
 
     if body.get("cookie_data").is_some() {
@@ -177,9 +177,7 @@ pub fn build_cookie_header(
 ) -> (String, usize) {
     let mut cookies = HashMap::new();
     for (domain, items) in cookie_data {
-        let matches_domain = domain_keywords
-            .iter()
-            .any(|kw| domain.contains(kw));
+        let matches_domain = domain_keywords.iter().any(|kw| domain.contains(kw));
         if !matches_domain {
             continue;
         }

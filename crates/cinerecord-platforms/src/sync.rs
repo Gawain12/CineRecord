@@ -61,7 +61,10 @@ where
         }
 
         current_idx += 1;
-        let year_str = item.year.map(|y: i32| y.to_string()).unwrap_or_else(|| "-".to_string());
+        let year_str = item
+            .year
+            .map(|y: i32| y.to_string())
+            .unwrap_or_else(|| "-".to_string());
         on_progress(json!({
             "phase": "executing",
             "current": current_idx,

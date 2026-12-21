@@ -504,4 +504,3 @@ pub struct PlatformDiffResult {
     pub synced_count: usize,
     pub items: Vec<PlatformDiffItem>,
 }
-

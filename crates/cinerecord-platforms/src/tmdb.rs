@@ -129,7 +129,10 @@ impl TmdbClient {
             .json()
             .await?;
 
-        let status_code = resp.get("status_code").and_then(|v| v.as_i64()).unwrap_or(0);
+        let status_code = resp
+            .get("status_code")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
         if status_code == 1 || status_code == 12 {
             Ok(())
         } else {
@@ -137,7 +140,9 @@ impl TmdbClient {
                 .get("status_message")
                 .and_then(|v| v.as_str())
                 .unwrap_or("unknown error");
-            Err(anyhow!("TMDB rate movie failed: {msg} (code {status_code})"))
+            Err(anyhow!(
+                "TMDB rate movie failed: {msg} (code {status_code})"
+            ))
         }
     }
 
@@ -352,7 +357,9 @@ pub async fn fetch_tmdb_rated_movies(
                 .unwrap_or("Unknown")
                 .to_string();
             let release_date = item.get("release_date").and_then(|v| v.as_str());
-            let year = release_date.and_then(|s| s.split('-').next()).and_then(|y| y.parse::<i32>().ok());
+            let year = release_date
+                .and_then(|s| s.split('-').next())
+                .and_then(|y| y.parse::<i32>().ok());
             let rating = item.get("rating").and_then(|v| v.as_f64());
             let tmdb_id = id.to_string();
 
@@ -394,9 +401,7 @@ pub async fn fetch_tmdb_rated_movies(
     ))
 }
 
-pub async fn fetch_tmdb_watchlist(
-    config: &TmdbConfig,
-) -> Result<(Value, Vec<WishlistRecord>)> {
+pub async fn fetch_tmdb_watchlist(config: &TmdbConfig) -> Result<(Value, Vec<WishlistRecord>)> {
     let client = tmdb_client(config)?;
     let account = client.fetch_account().await?;
     let account_id = account
@@ -426,7 +431,9 @@ pub async fn fetch_tmdb_watchlist(
                 .unwrap_or("Unknown")
                 .to_string();
             let release_date = item.get("release_date").and_then(|v| v.as_str());
-            let year = release_date.and_then(|s| s.split('-').next()).and_then(|y| y.parse::<i32>().ok());
+            let year = release_date
+                .and_then(|s| s.split('-').next())
+                .and_then(|y| y.parse::<i32>().ok());
             let tmdb_id = id.to_string();
 
             all_records.push(WishlistRecord {

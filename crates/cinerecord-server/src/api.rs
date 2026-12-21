@@ -15,26 +15,25 @@ use cinerecord_core::{
     TaskStatus,
 };
 use cinerecord_jobs::{
-    cinepersona_import_running, run_cinepersona_import,
-    run_fetch_platform, run_fetch_wishlist, run_import_legacy, run_platform_test, run_sync_execute,
-    run_sync_preview,
+    cinepersona_import_running, run_cinepersona_import, run_fetch_platform, run_fetch_wishlist,
+    run_import_legacy, run_platform_test, run_sync_execute, run_sync_preview,
 };
 use cinerecord_platforms::{
-    DEFAULT_CINEPERSONA_URL, test_cinepersona,
-    complete_tmdb_auth, fetch_platform as fetch_platform_records,
+    DEFAULT_CINEPERSONA_URL, complete_tmdb_auth, fetch_platform as fetch_platform_records,
     fetch_platform_wishlist as fetch_platform_wishlist_records, poll_trakt_device_auth,
     refresh_trakt_access_token, start_tmdb_auth, start_trakt_device_auth, sync_cookiecloud,
-    validate_cookie_platform,
+    test_cinepersona, validate_cookie_platform,
 };
 use cinerecord_storage::{
-    FriendBackup, clear_cinepersona_pushes, count_library_groups, count_library_items, count_library_view_groups,
-    count_wishlist_groups, count_wishlist_items, delete_friend_backup, delete_scheduled_task,
-    delete_task, get_friend_backup, get_scheduled_task, get_task, insert_task, library_view_counts,
-    list_friend_backups, list_library_items_aggregated_paginated, list_library_items_paginated,
-    list_library_items_view_paginated, list_platforms, list_scheduled_task_logs,
-    list_scheduled_tasks, list_tasks, list_wishlist_items_aggregated_paginated,
-    list_wishlist_items_paginated, platform_item_counts, save_config, save_friend_backup,
-    update_task_status, upsert_platform_state, upsert_scheduled_task, wishlist_view_counts,
+    FriendBackup, clear_cinepersona_pushes, count_library_groups, count_library_items,
+    count_library_view_groups, count_wishlist_groups, count_wishlist_items, delete_friend_backup,
+    delete_scheduled_task, delete_task, get_friend_backup, get_scheduled_task, get_task,
+    insert_task, library_view_counts, list_friend_backups, list_library_items_aggregated_paginated,
+    list_library_items_paginated, list_library_items_view_paginated, list_platforms,
+    list_scheduled_task_logs, list_scheduled_tasks, list_tasks,
+    list_wishlist_items_aggregated_paginated, list_wishlist_items_paginated, platform_item_counts,
+    save_config, save_friend_backup, update_task_status, upsert_platform_state,
+    upsert_scheduled_task, wishlist_view_counts,
 };
 use futures::stream::Stream;
 use serde::Deserialize;
@@ -991,7 +990,9 @@ async fn upload_letterboxd_csv(
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.starts_with("text/csv"));
     if !is_csv {
-        return Err(ApiError::BadRequest("Content-Type must be text/csv".to_string()));
+        return Err(ApiError::BadRequest(
+            "Content-Type must be text/csv".to_string(),
+        ));
     }
     if body.trim().is_empty() {
         return Err(ApiError::BadRequest("上传的 CSV 为空".to_string()));
@@ -999,7 +1000,11 @@ async fn upload_letterboxd_csv(
     let snapshot = cinerecord_storage::import_letterboxd_upload(&state.pool, &query.kind, body)
         .await
         .map_err(|error| ApiError::BadRequest(format!("无法解析该 CSV 文件：{error}")))?;
-    let target = if query.kind == "watchlist" { "想看" } else { "看过" };
+    let target = if query.kind == "watchlist" {
+        "想看"
+    } else {
+        "看过"
+    };
     publish_event(
         &state,
         "log",
@@ -1131,7 +1136,9 @@ async fn get_library_for_platform(
     })))
 }
 
-pub(crate) async fn get_media_server_items(state: &AppState) -> Option<Vec<cinerecord_core::MediaServerItem>> {
+pub(crate) async fn get_media_server_items(
+    state: &AppState,
+) -> Option<Vec<cinerecord_core::MediaServerItem>> {
     let config = state.config.read().await.clone();
     let url = config.media_server_url.clone()?;
     let api_key = config.media_server_api_key.clone()?;
@@ -1185,7 +1192,9 @@ pub(crate) async fn get_media_server_items(state: &AppState) -> Option<Vec<ciner
     }
 }
 
-async fn fresh_media_server_cache(state: &AppState) -> Option<Vec<cinerecord_core::MediaServerItem>> {
+async fn fresh_media_server_cache(
+    state: &AppState,
+) -> Option<Vec<cinerecord_core::MediaServerItem>> {
     let cache = state.media_server_cache.read().await;
     cache
         .as_ref()
@@ -1195,7 +1204,9 @@ async fn fresh_media_server_cache(state: &AppState) -> Option<Vec<cinerecord_cor
         .map(|(_, items)| items.clone())
 }
 
-async fn stale_media_server_cache(state: &AppState) -> Option<Vec<cinerecord_core::MediaServerItem>> {
+async fn stale_media_server_cache(
+    state: &AppState,
+) -> Option<Vec<cinerecord_core::MediaServerItem>> {
     let cache = state.media_server_cache.read().await;
     cache.as_ref().map(|(_, items)| items.clone())
 }
@@ -2290,7 +2301,12 @@ async fn test_media_server_connection(
     State(state): State<AppState>,
     Json(payload): Json<MediaServerTestPayload>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    match cinerecord_platforms::fetch_media_server_movies(&payload.url, Some(payload.api_key.as_str())).await {
+    match cinerecord_platforms::fetch_media_server_movies(
+        &payload.url,
+        Some(payload.api_key.as_str()),
+    )
+    .await
+    {
         Ok(items) => {
             {
                 let mut current = state.config.write().await;

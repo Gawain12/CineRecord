@@ -23,14 +23,22 @@ impl IdMappingCache {
         let candidates = [
             dir.join("db_imdb_tmdb.csv"),
             dir.join("data").join("db_imdb_tmdb.csv"),
-            dir.parent().map(|p| p.join("db_imdb_tmdb.csv")).unwrap_or_default(),
-            dir.parent().map(|p| p.join("data").join("db_imdb_tmdb.csv")).unwrap_or_default(),
+            dir.parent()
+                .map(|p| p.join("db_imdb_tmdb.csv"))
+                .unwrap_or_default(),
+            dir.parent()
+                .map(|p| p.join("data").join("db_imdb_tmdb.csv"))
+                .unwrap_or_default(),
             PathBuf::from("data/db_imdb_tmdb.csv"),
             PathBuf::from("./data/db_imdb_tmdb.csv"),
             dir.join("db_imdb.csv"),
             dir.join("data").join("db_imdb.csv"),
-            dir.parent().map(|p| p.join("db_imdb.csv")).unwrap_or_default(),
-            dir.parent().map(|p| p.join("data").join("db_imdb.csv")).unwrap_or_default(),
+            dir.parent()
+                .map(|p| p.join("db_imdb.csv"))
+                .unwrap_or_default(),
+            dir.parent()
+                .map(|p| p.join("data").join("db_imdb.csv"))
+                .unwrap_or_default(),
             PathBuf::from("data/db_imdb.csv"),
             PathBuf::from("./data/db_imdb.csv"),
         ];
@@ -53,27 +61,50 @@ impl IdMappingCache {
         if path.exists() {
             if let Ok(mut reader) = csv::ReaderBuilder::new().has_headers(true).from_path(path) {
                 let headers = reader.headers().cloned().unwrap_or_default();
-                let douban_idx = headers.iter().position(|h| h == "douban_id" || h == "douban");
+                let douban_idx = headers
+                    .iter()
+                    .position(|h| h == "douban_id" || h == "douban");
                 let imdb_idx = headers.iter().position(|h| h == "imdb" || h == "imdb_id");
                 let tmdb_idx = headers.iter().position(|h| h == "tmdb" || h == "tmdb_id");
 
                 let mut record = csv::StringRecord::new();
                 while reader.read_record(&mut record).unwrap_or(false) {
-                    let douban_id = douban_idx.and_then(|i| record.get(i)).map(|s| s.trim()).unwrap_or("");
-                    let imdb_id = imdb_idx.and_then(|i| record.get(i)).map(|s| s.trim()).unwrap_or("");
-                    let tmdb_id = tmdb_idx.and_then(|i| record.get(i)).map(|s| s.trim()).unwrap_or("");
+                    let douban_id = douban_idx
+                        .and_then(|i| record.get(i))
+                        .map(|s| s.trim())
+                        .unwrap_or("");
+                    let imdb_id = imdb_idx
+                        .and_then(|i| record.get(i))
+                        .map(|s| s.trim())
+                        .unwrap_or("");
+                    let tmdb_id = tmdb_idx
+                        .and_then(|i| record.get(i))
+                        .map(|s| s.trim())
+                        .unwrap_or("");
 
                     if !douban_id.is_empty() && !imdb_id.is_empty() {
-                        imdb_to_douban.entry(imdb_id.to_string()).or_insert_with(|| douban_id.to_string());
-                        douban_to_imdb.entry(douban_id.to_string()).or_insert_with(|| imdb_id.to_string());
+                        imdb_to_douban
+                            .entry(imdb_id.to_string())
+                            .or_insert_with(|| douban_id.to_string());
+                        douban_to_imdb
+                            .entry(douban_id.to_string())
+                            .or_insert_with(|| imdb_id.to_string());
                     }
                     if !imdb_id.is_empty() && !tmdb_id.is_empty() {
-                        imdb_to_tmdb.entry(imdb_id.to_string()).or_insert_with(|| tmdb_id.to_string());
-                        tmdb_to_imdb.entry(tmdb_id.to_string()).or_insert_with(|| imdb_id.to_string());
+                        imdb_to_tmdb
+                            .entry(imdb_id.to_string())
+                            .or_insert_with(|| tmdb_id.to_string());
+                        tmdb_to_imdb
+                            .entry(tmdb_id.to_string())
+                            .or_insert_with(|| imdb_id.to_string());
                     }
                     if !douban_id.is_empty() && !tmdb_id.is_empty() {
-                        douban_to_tmdb.entry(douban_id.to_string()).or_insert_with(|| tmdb_id.to_string());
-                        tmdb_to_douban.entry(tmdb_id.to_string()).or_insert_with(|| douban_id.to_string());
+                        douban_to_tmdb
+                            .entry(douban_id.to_string())
+                            .or_insert_with(|| tmdb_id.to_string());
+                        tmdb_to_douban
+                            .entry(tmdb_id.to_string())
+                            .or_insert_with(|| douban_id.to_string());
                     }
                 }
             }

@@ -10,9 +10,14 @@ use crate::cache::{
     lookup_cached_douban_for_imdb, lookup_cached_imdb_for_douban, lookup_cached_imdb_for_tmdb,
 };
 
-pub const LIBRARY_PLATFORMS: [&str; 6] = ["douban", "imdb", "trakt", "letterboxd", "tmdb", "cinepersona"];
-
-
+pub const LIBRARY_PLATFORMS: [&str; 6] = [
+    "douban",
+    "imdb",
+    "trakt",
+    "letterboxd",
+    "tmdb",
+    "cinepersona",
+];
 
 pub fn infer_identifiers(
     platform: &str,
@@ -334,7 +339,11 @@ pub fn aggregate_library_records(records: Vec<MovieRecord>) -> Vec<UnifiedMediaI
     let mut key_to_group_idx = HashMap::<String, usize>::new();
 
     for record in records {
-        let mut ids = infer_identifiers(&record.platform, record.external_id.as_deref(), &record.raw_json);
+        let mut ids = infer_identifiers(
+            &record.platform,
+            record.external_id.as_deref(),
+            &record.raw_json,
+        );
         merge_unified_identifiers(&mut ids, &record.identifiers);
 
         let lookup_keys = unified_lookup_keys(&ids, &record.title, record.year);
@@ -360,8 +369,13 @@ pub fn aggregate_library_records(records: Vec<MovieRecord>) -> Vec<UnifiedMediaI
                 let primary_key = lookup_keys
                     .first()
                     .cloned()
-                    .or_else(|| clean_string(record.external_id.as_deref()).map(|ext| format!("{}:{ext}", record.platform)))
-                    .unwrap_or_else(|| format!("{}:{}", record.platform, normalize_title(&record.title)));
+                    .or_else(|| {
+                        clean_string(record.external_id.as_deref())
+                            .map(|ext| format!("{}:{ext}", record.platform))
+                    })
+                    .unwrap_or_else(|| {
+                        format!("{}:{}", record.platform, normalize_title(&record.title))
+                    });
 
                 let new_item = UnifiedMediaItem {
                     id: primary_key,
@@ -458,11 +472,10 @@ pub fn filter_library_view_items(
     items
         .into_iter()
         .filter(|item| match platform_filter {
-            Some(platform) if LIBRARY_PLATFORMS.contains(&platform) => {
-                item.source_platforms
-                    .iter()
-                    .any(|source| source == platform)
-            }
+            Some(platform) if LIBRARY_PLATFORMS.contains(&platform) => item
+                .source_platforms
+                .iter()
+                .any(|source| source == platform),
             Some("shared") => {
                 if show_union {
                     item.source_platforms.len() > 1
@@ -470,9 +483,7 @@ pub fn filter_library_view_items(
                     has_all_selected_platforms(item, &selected)
                 }
             }
-            Some("single") => {
-                item.source_platforms.len() == 1
-            }
+            Some("single") => item.source_platforms.len() == 1,
             _ if show_union => true,
             _ => item
                 .source_platforms
@@ -513,7 +524,10 @@ pub fn aggregate_wishlist_records(
         if let Some(item) = in_library_item {
             library_matched = true;
             library_url = item.library_url.clone().or_else(|| item.source_url.clone());
-            library_title = item.library_title.clone().or_else(|| Some(item.title.clone()));
+            library_title = item
+                .library_title
+                .clone()
+                .or_else(|| Some(item.title.clone()));
             library_year = item.library_year.or(item.year);
             library_media_path = item.library_media_path.clone();
             library_file_name = item.library_file_name.clone();
@@ -1347,7 +1361,9 @@ pub fn compute_platform_diff(
             target_lookup.entry(k).or_insert_with(|| target.clone());
         }
         if let Some(ref ext) = target.external_id {
-            target_lookup.entry(format!("{target_platform}:{ext}")).or_insert_with(|| target.clone());
+            target_lookup
+                .entry(format!("{target_platform}:{ext}"))
+                .or_insert_with(|| target.clone());
         }
     }
 
@@ -1364,10 +1380,18 @@ pub fn compute_platform_diff(
 
         let mut target_linking_id = match target_platform {
             "imdb" => source.identifiers.imdb.clone().or_else(|| {
-                source.identifiers.douban.as_deref().and_then(lookup_cached_imdb_for_douban)
+                source
+                    .identifiers
+                    .douban
+                    .as_deref()
+                    .and_then(lookup_cached_imdb_for_douban)
             }),
             "douban" => source.identifiers.douban.clone().or_else(|| {
-                source.identifiers.imdb.as_deref().and_then(lookup_cached_douban_for_imdb)
+                source
+                    .identifiers
+                    .imdb
+                    .as_deref()
+                    .and_then(lookup_cached_douban_for_imdb)
             }),
             "tmdb" => source.identifiers.tmdb.clone(),
             "trakt" => source.identifiers.trakt.clone(),
@@ -1397,10 +1421,20 @@ pub fn compute_platform_diff(
                 };
                 if ratings_equal {
                     synced_count += 1;
-                    ("synced".to_string(), t.rating, t.rated_at, t.source_url.clone())
+                    (
+                        "synced".to_string(),
+                        t.rating,
+                        t.rated_at,
+                        t.source_url.clone(),
+                    )
                 } else {
                     mismatch_count += 1;
-                    ("mismatch".to_string(), t.rating, t.rated_at, t.source_url.clone())
+                    (
+                        "mismatch".to_string(),
+                        t.rating,
+                        t.rated_at,
+                        t.source_url.clone(),
+                    )
                 }
             }
         };
@@ -1464,7 +1498,9 @@ pub fn compute_wishlist_platform_diff(
             target_lookup.entry(k).or_insert_with(|| target.clone());
         }
         if let Some(ref ext) = target.external_id {
-            target_lookup.entry(format!("{target_platform}:{ext}")).or_insert_with(|| target.clone());
+            target_lookup
+                .entry(format!("{target_platform}:{ext}"))
+                .or_insert_with(|| target.clone());
         }
     }
 
@@ -1480,10 +1516,18 @@ pub fn compute_wishlist_platform_diff(
 
         let mut target_linking_id = match target_platform {
             "imdb" => source.identifiers.imdb.clone().or_else(|| {
-                source.identifiers.douban.as_deref().and_then(lookup_cached_imdb_for_douban)
+                source
+                    .identifiers
+                    .douban
+                    .as_deref()
+                    .and_then(lookup_cached_imdb_for_douban)
             }),
             "douban" => source.identifiers.douban.clone().or_else(|| {
-                source.identifiers.imdb.as_deref().and_then(lookup_cached_douban_for_imdb)
+                source
+                    .identifiers
+                    .imdb
+                    .as_deref()
+                    .and_then(lookup_cached_douban_for_imdb)
             }),
             "tmdb" => source.identifiers.tmdb.clone(),
             "trakt" => source.identifiers.trakt.clone(),
@@ -1644,7 +1688,11 @@ mod tests {
         let aggregated = aggregate_library_records(records);
         assert_eq!(aggregated.len(), 1);
         assert_eq!(aggregated[0].source_platforms.len(), 2);
-        assert!(aggregated[0].source_platforms.contains(&"douban".to_string()));
+        assert!(
+            aggregated[0]
+                .source_platforms
+                .contains(&"douban".to_string())
+        );
         assert!(aggregated[0].source_platforms.contains(&"imdb".to_string()));
         assert_eq!(aggregated[0].identifiers.imdb.as_deref(), Some("tt0111161"));
         assert_eq!(aggregated[0].identifiers.douban.as_deref(), Some("1292052"));
@@ -1746,7 +1794,11 @@ mod tests {
         let missing = diff.items.iter().find(|i| i.category == "missing").unwrap();
         assert_eq!(missing.title, "仅豆瓣有的电影");
 
-        let mismatch = diff.items.iter().find(|i| i.category == "mismatch").unwrap();
+        let mismatch = diff
+            .items
+            .iter()
+            .find(|i| i.category == "mismatch")
+            .unwrap();
         assert_eq!(mismatch.title, "盗梦空间");
         assert_eq!(mismatch.source_rating, Some(9.0));
         assert_eq!(mismatch.target_rating, Some(8.0));
@@ -1758,7 +1810,10 @@ mod tests {
     #[test]
     fn reads_douban_subject_poster() {
         let raw = serde_json::json!({"subject": {"pic": {"normal": "https://img/a.jpg"}}});
-        assert_eq!(extract_poster_url(&raw).as_deref(), Some("https://img/a.jpg"));
+        assert_eq!(
+            extract_poster_url(&raw).as_deref(),
+            Some("https://img/a.jpg")
+        );
     }
 
     #[test]

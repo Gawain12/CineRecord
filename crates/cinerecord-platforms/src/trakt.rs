@@ -59,7 +59,10 @@ impl TraktClient {
             bail!("Trakt 设备授权请求失败 (HTTP {status}): {body}");
         }
 
-        let resp: Value = resp.json().await.context("failed to parse Trakt device code response")?;
+        let resp: Value = resp
+            .json()
+            .await
+            .context("failed to parse Trakt device code response")?;
 
         Ok(TraktDeviceCode {
             device_code: resp
@@ -77,7 +80,10 @@ impl TraktClient {
                 .and_then(|v| v.as_str())
                 .unwrap_or("https://trakt.tv/activate")
                 .to_string(),
-            expires_in: resp.get("expires_in").and_then(|v| v.as_i64()).unwrap_or(600),
+            expires_in: resp
+                .get("expires_in")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(600),
             interval: resp.get("interval").and_then(|v| v.as_i64()).unwrap_or(5),
         })
     }
@@ -174,11 +180,18 @@ impl TraktClient {
                 .get("refresh_token")
                 .and_then(|v| v.as_str())
                 .map(ToOwned::to_owned);
-            let expires_in = body.get("expires_in").and_then(|v| v.as_i64()).unwrap_or(7776000);
+            let expires_in = body
+                .get("expires_in")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(7776000);
             let token_expires = Some(Utc::now() + Duration::seconds(expires_in));
 
             let profile = if let Some(ref token) = access_token {
-                let temp_client = TraktClient::new(self.client_id.clone(), Some(client_secret.to_string()), Some(token.clone()));
+                let temp_client = TraktClient::new(
+                    self.client_id.clone(),
+                    Some(client_secret.to_string()),
+                    Some(token.clone()),
+                );
                 temp_client.fetch_profile().await.ok()
             } else {
                 None
@@ -197,11 +210,7 @@ impl TraktClient {
         Err(anyhow!("unhandled status from Trakt poll: {status}"))
     }
 
-    pub async fn refresh_token(
-        &self,
-        refresh_token: &str,
-        client_secret: &str,
-    ) -> Result<Value> {
+    pub async fn refresh_token(&self, refresh_token: &str, client_secret: &str) -> Result<Value> {
         let url = "https://api.trakt.tv/oauth/token";
         let resp: Value = self
             .client
@@ -379,9 +388,7 @@ pub async fn poll_trakt_device_auth(
     client.poll_device_flow(device_code, client_secret).await
 }
 
-pub async fn refresh_trakt_access_token(
-    config: &AppConfig,
-) -> Result<TraktDevicePollResult> {
+pub async fn refresh_trakt_access_token(config: &AppConfig) -> Result<TraktDevicePollResult> {
     let refresh_tok = match &config.platforms.trakt.refresh_token {
         Some(t) if !t.trim().is_empty() => t.clone(),
         _ => {
@@ -473,7 +480,9 @@ pub async fn test_trakt(config: &TraktConfig) -> Result<PlatformValidationResult
             return Ok(PlatformValidationResult {
                 platform: "trakt".to_string(),
                 success: false,
-                message: format!("Trakt 授权已失效{expire_info}，请点击“设备码登录”重新授权: {msg}"),
+                message: format!(
+                    "Trakt 授权已失效{expire_info}，请点击“设备码登录”重新授权: {msg}"
+                ),
                 profile: None,
             });
         }
@@ -513,7 +522,11 @@ pub async fn test_trakt(config: &TraktConfig) -> Result<PlatformValidationResult
     });
 
     let display_user = name.or(username).unwrap_or("Trakt 用户");
-    let count_msg = format!("{} 部看过，{} 部评分", watched_count.unwrap_or(0), rated_count.unwrap_or(0));
+    let count_msg = format!(
+        "{} 部看过，{} 部评分",
+        watched_count.unwrap_or(0),
+        rated_count.unwrap_or(0)
+    );
 
     Ok(PlatformValidationResult {
         platform: "trakt".to_string(),
@@ -532,9 +545,7 @@ pub fn extract_trakt_avatar(profile: &Value) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-pub async fn fetch_trakt_movies(
-    config: &TraktConfig,
-) -> Result<(FetchResult, Vec<MovieRecord>)> {
+pub async fn fetch_trakt_movies(config: &TraktConfig) -> Result<(FetchResult, Vec<MovieRecord>)> {
     let client = trakt_client(config)?;
     let watched = client.fetch_watched_movies().await?;
     let ratings = client
@@ -545,9 +556,17 @@ pub async fn fetch_trakt_movies(
     let mut ratings_map = std::collections::HashMap::new();
     for r in ratings {
         if let Some(movie) = r.get("movie") {
-            if let Some(trakt_id) = movie.get("ids").and_then(|v| v.get("trakt")).and_then(|v| v.as_i64()) {
+            if let Some(trakt_id) = movie
+                .get("ids")
+                .and_then(|v| v.get("trakt"))
+                .and_then(|v| v.as_i64())
+            {
                 let rating = r.get("rating").and_then(|v| v.as_f64());
-                let rated_at = r.get("rated_at").and_then(|v| v.as_str()).and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&Utc));
+                let rated_at = r
+                    .get("rated_at")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                    .map(|dt| dt.with_timezone(&Utc));
                 ratings_map.insert(trakt_id, (rating, rated_at));
             }
         }
@@ -560,14 +579,31 @@ pub async fn fetch_trakt_movies(
             None => continue,
         };
         let ids = movie.get("ids");
-        let trakt_id = ids.and_then(|v| v.get("trakt")).and_then(|v| v.as_i64()).unwrap_or(0);
-        let imdb_id = ids.and_then(|v| v.get("imdb")).and_then(|v| v.as_str()).map(ToOwned::to_owned);
-        let tmdb_id = ids.and_then(|v| v.get("tmdb")).and_then(|v| v.as_i64()).map(|v| v.to_string());
+        let trakt_id = ids
+            .and_then(|v| v.get("trakt"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let imdb_id = ids
+            .and_then(|v| v.get("imdb"))
+            .and_then(|v| v.as_str())
+            .map(ToOwned::to_owned);
+        let tmdb_id = ids
+            .and_then(|v| v.get("tmdb"))
+            .and_then(|v| v.as_i64())
+            .map(|v| v.to_string());
         let slug = ids.and_then(|v| v.get("slug")).and_then(|v| v.as_str());
 
-        let title = movie.get("title").and_then(|v| v.as_str()).unwrap_or("Unknown").to_string();
+        let title = movie
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Unknown")
+            .to_string();
         let year = movie.get("year").and_then(|v| v.as_i64()).map(|y| y as i32);
-        let last_watched_at = w.get("last_watched_at").and_then(|v| v.as_str()).and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&Utc));
+        let last_watched_at = w
+            .get("last_watched_at")
+            .and_then(|v| v.as_str())
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc));
 
         let (rating, rated_at) = ratings_map.get(&trakt_id).cloned().unwrap_or((None, None));
         let effective_rated_at = rated_at.or(last_watched_at);
@@ -603,9 +639,7 @@ pub async fn fetch_trakt_movies(
     ))
 }
 
-pub async fn fetch_trakt_watchlist(
-    config: &TraktConfig,
-) -> Result<(Value, Vec<WishlistRecord>)> {
+pub async fn fetch_trakt_watchlist(config: &TraktConfig) -> Result<(Value, Vec<WishlistRecord>)> {
     let client = trakt_client(config)?;
     let watchlist = client.fetch_watchlist().await?;
 
@@ -616,14 +650,31 @@ pub async fn fetch_trakt_watchlist(
             None => continue,
         };
         let ids = movie.get("ids");
-        let trakt_id = ids.and_then(|v| v.get("trakt")).and_then(|v| v.as_i64()).unwrap_or(0);
-        let imdb_id = ids.and_then(|v| v.get("imdb")).and_then(|v| v.as_str()).map(ToOwned::to_owned);
-        let tmdb_id = ids.and_then(|v| v.get("tmdb")).and_then(|v| v.as_i64()).map(|v| v.to_string());
+        let trakt_id = ids
+            .and_then(|v| v.get("trakt"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0);
+        let imdb_id = ids
+            .and_then(|v| v.get("imdb"))
+            .and_then(|v| v.as_str())
+            .map(ToOwned::to_owned);
+        let tmdb_id = ids
+            .and_then(|v| v.get("tmdb"))
+            .and_then(|v| v.as_i64())
+            .map(|v| v.to_string());
         let slug = ids.and_then(|v| v.get("slug")).and_then(|v| v.as_str());
 
-        let title = movie.get("title").and_then(|v| v.as_str()).unwrap_or("Unknown").to_string();
+        let title = movie
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Unknown")
+            .to_string();
         let year = movie.get("year").and_then(|v| v.as_i64()).map(|y| y as i32);
-        let listed_at = item.get("listed_at").and_then(|v| v.as_str()).and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|dt| dt.with_timezone(&Utc));
+        let listed_at = item
+            .get("listed_at")
+            .and_then(|v| v.as_str())
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|dt| dt.with_timezone(&Utc));
 
         let trakt_str = trakt_id.to_string();
         all_records.push(WishlistRecord {
@@ -746,8 +797,11 @@ mod tests {
     #[tokio::test]
     async fn reads_every_page() {
         let pages = "x-pagination-page-count: 2\r\n";
-        let (base, server) =
-            serve(vec![reply(pages, "[{\"n\":1},{\"n\":2}]"), reply(pages, "[{\"n\":3}]")]).await;
+        let (base, server) = serve(vec![
+            reply(pages, "[{\"n\":1},{\"n\":2}]"),
+            reply(pages, "[{\"n\":3}]"),
+        ])
+        .await;
         let items = test_client(base).fetch_watched_movies().await.unwrap();
         assert_eq!(items.len(), 3);
         let requests = server.await.unwrap();
