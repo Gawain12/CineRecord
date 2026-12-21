@@ -157,6 +157,8 @@ CineRecord 的默认配置文件、SQLite 数据库以及运行日志保存在�
 
 ⚠️ 定时任务的存储格式不同，需要在新版中重新添加。
 
+旧版 Python 代码保存在 [`legacy`](https://github.com/Gawain12/CineRecord/tree/legacy) 分支，不再更新。
+
 ---
 
 ## 🔗 相关项目

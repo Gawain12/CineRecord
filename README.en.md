@@ -157,6 +157,8 @@ The first start reads the old data automatically and leaves the original files u
 
 ⚠️ Scheduled tasks are stored differently and have to be added again.
 
+The old Python code is kept on the [`legacy`](https://github.com/Gawain12/CineRecord/tree/legacy) branch and is no longer updated.
+
 ---
 
 ## 🔗 Related
