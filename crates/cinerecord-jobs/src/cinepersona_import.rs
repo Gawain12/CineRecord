@@ -8,15 +8,17 @@ use std::{
 
 use anyhow::{Result, bail};
 use chrono::{Local, Utc};
-use cinerecord_core::{AppConfig, AppEvent, TaskStatus, UnifiedMediaItem, WishlistRecord};
+use cinerecord_core::{
+    AppConfig, AppEvent, MovieRecord, TaskStatus, UnifiedMediaItem, WishlistRecord,
+};
 use cinerecord_platforms::{
     CinePersonaActivity, ImportOutcome, PushStatus, fetch_cinepersona_import_outcome,
-    fetch_cinepersona_movies, fetch_cinepersona_wishlist, push_cinepersona_items,
+    fetch_cinepersona_movies, fetch_cinepersona_wishlist, identifier_keys, push_cinepersona_items,
 };
 use cinerecord_storage::{
-    aggregate_library_records, aggregate_wishlist_records, list_cinepersona_pushes,
-    list_library_items, list_wishlist_items, replace_library_items, replace_wishlist_items,
-    save_cinepersona_pushes, set_cinepersona_resume, unified_lookup_keys,
+    aggregate_library_records, aggregate_wishlist_records, clear_cinepersona_pushes,
+    list_cinepersona_pushes, list_library_items, list_wishlist_items, replace_library_items,
+    replace_wishlist_items, save_cinepersona_pushes, set_cinepersona_resume, unified_lookup_keys,
     update_platform_local_counts, update_task_status,
 };
 use serde_json::json;
@@ -28,7 +30,7 @@ use crate::{emit_event, emit_log};
 /// Retry a record CinePersona never matched only this often, so it can't eat the daily quota.
 const RETRY_UNMATCHED_DAYS: i64 = 7;
 
-/// How long to wait for CinePersona without seeing any progress.
+/// How long an import waits for CinePersona without seeing any progress.
 const MAX_IDLE: Duration = Duration::from_secs(600);
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -69,6 +71,43 @@ impl Remote {
     }
 }
 
+/// Store CinePersona's library, keeping the notes about records a sync already sent that the
+/// film library does not show: shows, and films listed there under another title. Films that
+/// were not matched may be tried again after a week. An empty library was cleared or belongs
+/// to another account, so nothing is kept.
+pub(crate) async fn store_cinepersona_library(
+    pool: &SqlitePool,
+    remote: &[MovieRecord],
+) -> Result<usize> {
+    let mut records = remote.to_vec();
+    if !remote.is_empty() {
+        let shown = remote
+            .iter()
+            .flat_map(|record| identifier_keys(&record.identifiers, &record.title, record.year))
+            .collect::<HashSet<_>>();
+        let retry_before = Utc::now() - chrono::Duration::days(RETRY_UNMATCHED_DAYS);
+        records.extend(
+            list_library_items(pool, Some("cinepersona"))
+                .await?
+                .into_iter()
+                .filter(|record| record.raw_json["sync_target"] == "cinepersona")
+                .filter(|record| {
+                    record.raw_json["unmatched"] != true
+                        || record
+                            .rated_at
+                            .is_some_and(|sent_at| sent_at > retry_before)
+                })
+                .filter(|record| {
+                    !identifier_keys(&record.identifiers, &record.title, record.year)
+                        .iter()
+                        .any(|key| shown.contains(key))
+                }),
+        );
+    }
+    replace_library_items(pool, "cinepersona", &records).await?;
+    Ok(remote.len())
+}
+
 /// Load CinePersona's current records and store them locally.
 async fn refresh_remote(
     pool: &SqlitePool,
@@ -76,7 +115,7 @@ async fn refresh_remote(
     config: &AppConfig,
 ) -> Result<Remote> {
     let (_, library) = fetch_cinepersona_movies(&config.cinepersona).await?;
-    replace_library_items(pool, "cinepersona", &library).await?;
+    store_cinepersona_library(pool, &library).await?;
     // Keys issued by device sign-in can't read the wishlist; importing still works.
     let wishlist: Option<Vec<WishlistRecord>> =
         match fetch_cinepersona_wishlist(&config.cinepersona).await {
@@ -229,18 +268,19 @@ async fn collect_pending(pool: &SqlitePool, remote: &Remote) -> Result<(Vec<Pend
 }
 
 /// Wait for CinePersona to process what was sent; imports run there at low priority. Gives
-/// up after ten minutes without progress, returning what has been processed so far.
-async fn wait_until_processed(
+/// up after `max_idle` without progress, returning what has been processed so far.
+pub(crate) async fn wait_until_processed(
     config: &AppConfig,
     job_ids: &[String],
     submitted: usize,
     poll: Duration,
+    max_idle: Duration,
     log: impl Fn(String),
 ) -> Result<ImportOutcome> {
     let mut outcome = ImportOutcome::default();
     let mut idle = Duration::ZERO;
     let mut errors = 0;
-    while outcome.processed < submitted && idle < MAX_IDLE {
+    while outcome.processed < submitted && idle < max_idle {
         tokio::time::sleep(poll).await;
         idle += poll;
         match fetch_cinepersona_import_outcome(&config.cinepersona, job_ids).await {
@@ -318,6 +358,10 @@ async fn import(
     log("正在对比 CinePersona 已有的记录…".to_string());
 
     let remote = refresh_remote(pool, events, config).await?;
+    if remote.watched.is_empty() && remote.wished.is_empty() {
+        // The library was cleared on the site, so what was sent before is gone there.
+        clear_cinepersona_pushes(pool).await?;
+    }
     let (pending, already_unmatched) = collect_pending(pool, &remote).await?;
     if pending.is_empty() {
         let mut message = "CinePersona 已是最新，没有需要导入的记录".to_string();
@@ -375,7 +419,16 @@ async fn import(
     let mut outcome = ImportOutcome::default();
     if !submitted.is_empty() {
         log("已提交，等待 CinePersona 匹配…".to_string());
-        match wait_until_processed(config, &report.job_ids, submitted.len(), poll, &log).await {
+        match wait_until_processed(
+            config,
+            &report.job_ids,
+            submitted.len(),
+            poll,
+            MAX_IDLE,
+            &log,
+        )
+        .await
+        {
             Ok(result) => {
                 outcome = result;
                 parts.push(format!("已导入 {} 条", outcome.stored));

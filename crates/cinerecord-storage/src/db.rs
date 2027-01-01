@@ -1025,7 +1025,15 @@ pub async fn save_cinepersona_pushes<'a>(
     Ok(())
 }
 
-/// Forget what was sent, for example when switching to another CinePersona account.
+/// Forget everything known about the connected account when it is signed out or replaced:
+/// the next account has none of these records yet.
+pub async fn forget_cinepersona_account(pool: &SqlitePool) -> Result<()> {
+    clear_cinepersona_pushes(pool).await?;
+    replace_library_items(pool, "cinepersona", &[]).await?;
+    replace_wishlist_items(pool, "cinepersona", &[]).await
+}
+
+/// Forget what was sent, so everything missing on CinePersona is sent again.
 pub async fn clear_cinepersona_pushes(pool: &SqlitePool) -> Result<()> {
     sqlx::query("DELETE FROM cinepersona_pushes")
         .execute(pool)

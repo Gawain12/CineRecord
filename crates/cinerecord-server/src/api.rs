@@ -25,9 +25,9 @@ use cinerecord_platforms::{
     start_trakt_device_auth, sync_cookiecloud, test_cinepersona, validate_cookie_platform,
 };
 use cinerecord_storage::{
-    FriendBackup, clear_cinepersona_pushes, count_library_groups, count_library_items,
-    count_library_view_groups, count_wishlist_groups, count_wishlist_items, delete_friend_backup,
-    delete_scheduled_task, delete_task, get_friend_backup, get_scheduled_task, get_task,
+    FriendBackup, count_library_groups, count_library_items, count_library_view_groups,
+    count_wishlist_groups, count_wishlist_items, delete_friend_backup, delete_scheduled_task,
+    delete_task, forget_cinepersona_account, get_friend_backup, get_scheduled_task, get_task,
     insert_task, library_view_counts, list_friend_backups, list_library_items_aggregated_paginated,
     list_library_items_paginated, list_library_items_view_paginated, list_platforms,
     list_scheduled_task_logs, list_scheduled_tasks, list_tasks,
@@ -304,9 +304,12 @@ async fn put_config(
     Json(payload): Json<AppConfig>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     save_config(&state.paths, &payload).await?;
-    {
+    let previous = {
         let mut current = state.config.write().await;
-        *current = payload.clone();
+        std::mem::replace(&mut *current, payload.clone())
+    };
+    if previous.cinepersona.api_key != payload.cinepersona.api_key {
+        forget_cinepersona_account(&state.pool).await?;
     }
     publish_event(
         &state,
@@ -475,7 +478,7 @@ async fn logout_platform(
             next_config.cinepersona.api_key = None;
             next_config.cinepersona.username = None;
             next_config.cinepersona.email = None;
-            clear_cinepersona_pushes(&state.pool).await?;
+            forget_cinepersona_account(&state.pool).await?;
         }
         _ => {
             return Err(ApiError::BadRequest(
@@ -695,7 +698,7 @@ async fn connect_cinepersona(
         .to_string();
     if previous_key != config.cinepersona.api_key {
         // A new key may belong to another account that has none of these records yet.
-        clear_cinepersona_pushes(&state.pool).await?;
+        forget_cinepersona_account(&state.pool).await?;
     }
     config.cinepersona.username = Some(username.clone());
     config.cinepersona.email = None;

@@ -1,6 +1,9 @@
 mod cinepersona_import;
 
+use std::{collections::HashSet, time::Duration};
+
 pub use cinepersona_import::{cinepersona_import_running, run_cinepersona_import};
+use cinepersona_import::{store_cinepersona_library, wait_until_processed};
 
 use anyhow::Result;
 use chrono::Utc;
@@ -11,7 +14,8 @@ use cinerecord_core::{
 };
 use cinerecord_platforms::{
     CinePersonaActivity, PushStatus, build_sync_preview, execute_sync_with_progress,
-    fetch_platform, fetch_platform_wishlist, push_cinepersona_items, test_platform,
+    fetch_cinepersona_movies, fetch_platform, fetch_platform_wishlist, push_cinepersona_items,
+    test_platform,
 };
 use cinerecord_storage::{
     StoragePaths, add_scheduled_task_log, complete_scheduled_task_run, get_scheduled_task,
@@ -92,7 +96,11 @@ pub async fn run_fetch_platform(
         .await
         .unwrap_or_default();
     let records = merge_existing_library_metadata(records, &existing_records);
-    replace_library_items(pool, platform, &records).await?;
+    if platform == "cinepersona" {
+        store_cinepersona_library(pool, &records).await?;
+    } else {
+        replace_library_items(pool, platform, &records).await?;
+    }
     update_platform_local_counts(pool, platform, Some(records.len()), None).await?;
     update_task_status(
         pool,
@@ -385,7 +393,9 @@ async fn build_refreshed_sync_preview(
         task_id,
     )
     .await?;
-    if request.target_platform != "cinepersona" {
+    if request.target_platform == "cinepersona" {
+        refresh_cinepersona_target(pool, events, config, task_id).await?;
+    } else {
         refresh_platform_for_sync(
             pool,
             events,
@@ -457,6 +467,26 @@ async fn build_local_sync_preview(
         }),
     );
     Ok(result)
+}
+
+/// Read what the connected CinePersona account really has. A key that may only write still
+/// syncs, compared with the records this computer remembers.
+async fn refresh_cinepersona_target(
+    pool: &SqlitePool,
+    events: &Sender<AppEvent>,
+    config: &AppConfig,
+    task_id: Option<&str>,
+) -> Result<()> {
+    let message = match fetch_cinepersona_movies(&config.cinepersona).await {
+        Ok((_, records)) => {
+            let count = store_cinepersona_library(pool, &records).await?;
+            update_platform_local_counts(pool, "cinepersona", Some(count), None).await?;
+            format!("目标平台 CINEPERSONA 已刷新：{count} 条")
+        }
+        Err(error) => format!("⚠️ 读取 CinePersona 片库失败，改用本地记录比对：{error}"),
+    };
+    emit_log(events, task_id.map(ToOwned::to_owned), message);
+    Ok(())
 }
 
 async fn refresh_platform_for_sync(
@@ -615,7 +645,7 @@ pub async fn run_sync_execute(
         }),
     );
     let result = if request.target_platform == "cinepersona" {
-        run_cinepersona_sync_task(events, config, task, &preview).await?
+        run_cinepersona_sync_task(events, config, task, &preview, Duration::from_secs(3)).await?
     } else {
         execute_sync_with_progress(config, &preview, |payload| {
             emit_event(events, "sync.progress", Some(task.id.clone()), payload);
@@ -643,7 +673,8 @@ async fn persist_successful_sync_items(
     let mut changed = false;
 
     for (preview_item, executed) in preview.items.iter().zip(result.items.iter()) {
-        if executed.status != "success" {
+        let unmatched = executed.reason.as_deref() == Some(CINEPERSONA_UNMATCHED);
+        if executed.status != "success" && !unmatched {
             continue;
         }
 
@@ -682,7 +713,7 @@ async fn persist_successful_sync_items(
             "trakt" => identifiers.trakt.clone(),
             _ => target_id.clone(),
         };
-        let raw_json = json!({
+        let mut raw_json = json!({
             "IMDb ID": identifiers.imdb,
             "TMDB ID": identifiers.tmdb,
             "Trakt ID": identifiers.trakt,
@@ -690,6 +721,12 @@ async fn persist_successful_sync_items(
             "sync_source": preview_item.source_platform,
             "sync_target": target_platform,
         });
+        if preview_item.is_tv {
+            raw_json["Type"] = json!("tv");
+        }
+        if unmatched {
+            raw_json["unmatched"] = json!(true);
+        }
         records.push(MovieRecord {
             id: Uuid::new_v4().to_string(),
             platform: target_platform.to_string(),
@@ -906,13 +943,22 @@ async fn emit_scheduled_log(
     Ok(())
 }
 
+/// How long a sync waits for CinePersona without seeing any progress.
+const CINEPERSONA_SYNC_IDLE: Duration = Duration::from_secs(60);
+const CINEPERSONA_UNMATCHED: &str = "CinePersona 没有匹配到这部影视";
+
 async fn run_cinepersona_sync_task(
     events: &Sender<AppEvent>,
     config: &AppConfig,
     task: &SyncTask,
     preview: &SyncPreviewResult,
+    poll: Duration,
 ) -> Result<SyncExecuteResult> {
-    let items = &preview.items;
+    let items = preview
+        .items
+        .iter()
+        .filter(|item| item.action != "skip" && item.reason.is_none())
+        .collect::<Vec<_>>();
     let payloads = items
         .iter()
         .map(|item| {
@@ -924,7 +970,7 @@ async fn run_cinepersona_sync_task(
                 watched: true,
                 rating: item.source_rating,
                 date: item.source_rated_at,
-                is_tv: false,
+                is_tv: item.is_tv,
             }
             .to_json()
         })
@@ -958,16 +1004,68 @@ async fn run_cinepersona_sync_task(
     })
     .await?;
 
-    let executed = items
+    let submitted = report
+        .statuses
         .iter()
-        .zip(&report.statuses)
-        .map(|(item, status)| {
-            let (status, reason) = describe(status);
+        .filter(|status| **status == PushStatus::Submitted)
+        .count();
+    let log = |message: String| emit_log(events, Some(task.id.clone()), message);
+    let mut unmatched = HashSet::new();
+    let mut stored_note = "已提交，CinePersona 正在处理".to_string();
+    if submitted > 0 {
+        log("已提交，等待 CinePersona 匹配…".to_string());
+        match wait_until_processed(
+            config,
+            &report.job_ids,
+            submitted,
+            poll,
+            CINEPERSONA_SYNC_IDLE,
+            &log,
+        )
+        .await
+        {
+            Ok(outcome) => {
+                let waiting = submitted.saturating_sub(outcome.processed);
+                log(format!(
+                    "CinePersona 已存入 {} 条，没匹配上 {} 条，失败 {} 条，还在处理 {waiting} 条",
+                    outcome.stored,
+                    outcome.unmatched.len(),
+                    outcome.failed
+                ));
+                if waiting == 0 && outcome.failed == 0 {
+                    stored_note = "CinePersona 已存入".to_string();
+                }
+                unmatched.extend(outcome.unmatched);
+            }
+            Err(error) => log(format!("⚠️ 查询导入结果失败：{error}")),
+        }
+    }
+
+    let mut statuses = report.statuses.iter();
+    let executed = preview
+        .items
+        .iter()
+        .map(|item| {
+            let (status, reason) = if item.action == "skip" || item.reason.is_some() {
+                ("skipped", item.reason.clone())
+            } else {
+                match statuses.next() {
+                    Some(PushStatus::Submitted) if unmatched.contains(&item.title) => {
+                        ("failed", Some(CINEPERSONA_UNMATCHED.to_string()))
+                    }
+                    Some(PushStatus::Submitted) => ("success", Some(stored_note.clone())),
+                    Some(status) => {
+                        let (status, reason) = describe(status);
+                        (status, Some(reason))
+                    }
+                    None => ("failed", None),
+                }
+            };
             cinerecord_core::SyncExecutionItem {
                 title: item.title.clone(),
                 year: item.year,
                 status: status.to_string(),
-                reason: Some(reason),
+                reason,
                 target_linking_id: item
                     .identifiers
                     .imdb
@@ -1032,6 +1130,7 @@ mod tests {
                     imdb: Some("tt2883512".to_string()),
                     ..MovieIdentifiers::default()
                 },
+                is_tv: false,
                 action: "new".to_string(),
                 reason: None,
             }],
@@ -1115,6 +1214,7 @@ mod tests {
                     imdb: Some("tt0045758".to_string()),
                     ..MovieIdentifiers::default()
                 },
+                is_tv: false,
                 action: "new".to_string(),
                 reason: None,
             }],
@@ -1146,6 +1246,190 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].identifiers.douban.as_deref(), Some("1293398"));
         assert_eq!(records[0].identifiers.imdb.as_deref(), Some("tt0045758"));
+
+        pool.close().await;
+        tokio::fs::remove_dir_all(root).await.ok();
+    }
+
+    /// A CinePersona stand-in: `library` is what the account holds, `sent` what it received.
+    /// Titles in `unknown` are never matched.
+    struct FakeCinePersona {
+        library: std::sync::Mutex<Vec<serde_json::Value>>,
+        sent: std::sync::Mutex<Vec<serde_json::Value>>,
+        unknown: Vec<&'static str>,
+    }
+
+    impl FakeCinePersona {
+        fn take_sent(&self) -> Vec<String> {
+            std::mem::take(&mut *self.sent.lock().unwrap())
+                .iter()
+                .map(|item| item["fallback"]["title"].as_str().unwrap().to_string())
+                .collect()
+        }
+
+        fn reply(&self, request: &str, body: &str) -> serde_json::Value {
+            if request.starts_with("GET /open/v1/library") {
+                return json!({ "activities": *self.library.lock().unwrap(), "paging": { "hasMore": false } });
+            }
+            if request.starts_with("POST /open/v1/sync") {
+                let body: serde_json::Value = serde_json::from_str(body).unwrap();
+                *self.sent.lock().unwrap() = body["items"].as_array().unwrap().clone();
+                return json!({ "jobs": [{ "taskId": "job" }] });
+            }
+            let sent = self.sent.lock().unwrap();
+            let unmatched = sent
+                .iter()
+                .map(|item| item["fallback"].clone())
+                .filter(|item| self.unknown.contains(&item["title"].as_str().unwrap()))
+                .collect::<Vec<_>>();
+            json!({ "jobs": [{ "status": "succeeded", "itemCount": sent.len(),
+                "stored": sent.len() - unmatched.len(), "failed": 0, "unmatchedItems": unmatched }] })
+        }
+    }
+
+    async fn serve(fake: std::sync::Arc<FakeCinePersona>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut data = Vec::new();
+                let mut buffer = vec![0; 65536];
+                let (head, body) = loop {
+                    let size = stream.read(&mut buffer).await.unwrap();
+                    data.extend_from_slice(&buffer[..size]);
+                    let text = String::from_utf8_lossy(&data).to_string();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let length = head
+                        .to_lowercase()
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length: ")?.parse().ok())
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        break (head.to_string(), body.to_string());
+                    }
+                };
+                let reply = fake.reply(&head, &body).to_string();
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{reply}",
+                    reply.len()
+                );
+                stream.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn cinepersona_sync_follows_what_the_account_really_has() {
+        let root = std::env::temp_dir().join(format!("cinerecord-cp-test-{}", Uuid::new_v4()));
+        let pool = connect(&StoragePaths::from_repo_root(&root)).await.unwrap();
+        let (events, _keep) = tokio::sync::broadcast::channel(256);
+        let fake = std::sync::Arc::new(FakeCinePersona {
+            library: Default::default(),
+            sent: Default::default(),
+            unknown: vec!["冷门片"],
+        });
+        let mut config = AppConfig::default();
+        config.cinepersona.api_key = Some("first".into());
+        config.cinepersona.base_url = Some(serve(fake.clone()).await);
+
+        let record = |title: &str, tmdb: &str, kind: &str, rating| MovieRecord {
+            id: format!("trakt:{tmdb}"),
+            platform: "trakt".into(),
+            title: title.into(),
+            year: Some(2000),
+            rating,
+            rated_at: Some(Utc::now()),
+            external_id: Some(tmdb.into()),
+            source_url: None,
+            identifiers: MovieIdentifiers {
+                tmdb: Some(tmdb.into()),
+                ..MovieIdentifiers::default()
+            },
+            raw_json: json!({ "TMDB ID": tmdb, "Type": kind }),
+        };
+        let source = [
+            record("影片", "9000001", "movie", Some(8.0)),
+            record("未评分", "9000002", "movie", None),
+            record("某剧", "9000003", "tv", Some(9.0)),
+            record("冷门片", "9000004", "movie", Some(7.0)),
+        ];
+        replace_library_items(&pool, "trakt", &source)
+            .await
+            .unwrap();
+
+        let task = SyncTask {
+            id: "task".into(),
+            name: "task".into(),
+            kind: cinerecord_core::TaskKind::SyncExecute,
+            status: TaskStatus::Running,
+            payload: json!({}),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+        };
+        let request = SyncPreviewRequest {
+            source_platform: "trakt".into(),
+            target_platform: "cinepersona".into(),
+            recent_limit: 0,
+            only_new: true,
+            overwrite: false,
+            default_rating: None,
+            refresh_before_sync: false,
+        };
+        let sync = async || {
+            refresh_cinepersona_target(&pool, &events, &config, None)
+                .await
+                .unwrap();
+            let preview = build_local_sync_preview(&pool, &events, &request, None)
+                .await
+                .unwrap();
+            let poll = Duration::from_millis(1);
+            let result = run_cinepersona_sync_task(&events, &config, &task, &preview, poll)
+                .await
+                .unwrap();
+            persist_successful_sync_items(&pool, "cinepersona", &preview, &result)
+                .await
+                .unwrap();
+            let sent = fake.sent.lock().unwrap().clone();
+            let mut titles = fake.take_sent();
+            titles.sort();
+            (titles, result, sent)
+        };
+
+        // Everything is sent, the show as a show; the unmatched film is not called a success.
+        let all = ["冷门片", "影片", "未评分", "某剧"];
+        let (titles, result, sent) = sync().await;
+        assert_eq!(titles, all);
+        assert_eq!((result.success_count, result.failed_count), (3, 1));
+        for item in &sent {
+            let is_show = item["fallback"]["title"] == "某剧";
+            assert_eq!(item["mediaType"] == "tv", is_show);
+        }
+
+        // The account shows one film under another title; nothing is sent a second time.
+        let shown = |title: &str, tmdb: i64| {
+            json!({ "status": "WATCHED", "rating": 8, "movie": { "id": title, "titleEn": title,
+                "tmdbId": tmdb, "releaseYear": 2000 } })
+        };
+        *fake.library.lock().unwrap() = vec![shown("Film", 9000001)];
+        let (titles, result, _) = sync().await;
+        assert!(titles.is_empty(), "{titles:?}");
+        assert_eq!(result.skipped_count, 4);
+
+        // Cleared on the site: everything is sent again.
+        fake.library.lock().unwrap().clear();
+        assert_eq!(sync().await.0, all);
+
+        // Another account that already has films of its own gets everything it lacks.
+        cinerecord_storage::forget_cinepersona_account(&pool)
+            .await
+            .unwrap();
+        *fake.library.lock().unwrap() = vec![shown("Other", 9000009)];
+        assert_eq!(sync().await.0, all);
 
         pool.close().await;
         tokio::fs::remove_dir_all(root).await.ok();

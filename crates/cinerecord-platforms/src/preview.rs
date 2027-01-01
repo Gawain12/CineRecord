@@ -252,7 +252,9 @@ pub fn build_sync_preview(
         let (action, reason) = if target_item.is_none() {
             if target_platform == "imdb" && target_linking_id.is_none() {
                 ("skip".to_string(), Some("未解析到目标 IMDb ID".to_string()))
-            } else if !is_valid_rating(effective_source_rating) {
+            } else if target_platform != "cinepersona" && !is_valid_rating(effective_source_rating)
+            {
+                // CinePersona also keeps films that were watched but not rated.
                 (
                     "skip".to_string(),
                     Some("源记录无评分且未设置默认评分".to_string()),
@@ -304,6 +306,7 @@ pub fn build_sync_preview(
             source_url: source_item.source_url.clone(),
             target_linking_id,
             identifiers: source_item.identifiers.clone(),
+            is_tv: source_item.media_type().as_deref() == Some("tv"),
             action,
             reason,
         });

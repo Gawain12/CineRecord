@@ -330,6 +330,8 @@ pub struct SyncPreviewItem {
     pub source_url: Option<String>,
     pub target_linking_id: Option<String>,
     pub identifiers: MovieIdentifiers,
+    #[serde(default)]
+    pub is_tv: bool,
     pub action: String,
     pub reason: Option<String>,
 }
