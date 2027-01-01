@@ -317,13 +317,17 @@ pub async fn fetch_douban_wishlist(
     ))
 }
 
-pub async fn fetch_douban_interest_probe(
+/// One page of a member's list. Without the session's own `ck` Douban leaves films it restricts
+/// out of the page without saying so, although `total` still counts them.
+fn douban_interest_request(
     client: &Client,
     cookie_header: &str,
     user_id: &str,
     status: &str,
-) -> Result<DoubanInterestProbe> {
-    let response = client
+    start: usize,
+    count: usize,
+) -> reqwest::RequestBuilder {
+    let request = client
         .get(format!(
             "https://m.douban.com/rexxar/api/v2/user/{user_id}/interests"
         ))
@@ -338,10 +342,23 @@ pub async fn fetch_douban_interest_probe(
         .query(&[
             ("type", "movie"),
             ("status", status),
-            ("count", "1"),
-            ("start", "0"),
+            ("count", &count.to_string()),
+            ("start", &start.to_string()),
             ("for_mobile", "1"),
-        ])
+        ]);
+    match douban_ck_from_cookie(cookie_header).filter(|ck| !ck.is_empty()) {
+        Some(ck) => request.query(&[("ck", ck)]),
+        None => request,
+    }
+}
+
+pub async fn fetch_douban_interest_probe(
+    client: &Client,
+    cookie_header: &str,
+    user_id: &str,
+    status: &str,
+) -> Result<DoubanInterestProbe> {
+    let response = douban_interest_request(client, cookie_header, user_id, status, 0, 1)
         .send()
         .await?
         .error_for_status()?;
@@ -367,25 +384,7 @@ async fn fetch_douban_interest_page(
     start: usize,
     count: usize,
 ) -> Result<Value> {
-    let response = client
-        .get(format!(
-            "https://m.douban.com/rexxar/api/v2/user/{user_id}/interests"
-        ))
-        .header("Cookie", cookie_header)
-        .header("User-Agent", browser_user_agent())
-        .header("Accept", "application/json, text/plain, */*")
-        .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
-        .header(
-            "Referer",
-            format!("https://movie.douban.com/people/{user_id}/"),
-        )
-        .query(&[
-            ("type", "movie"),
-            ("status", status),
-            ("count", &count.to_string()),
-            ("start", &start.to_string()),
-            ("for_mobile", "1"),
-        ])
+    let response = douban_interest_request(client, cookie_header, user_id, status, start, count)
         .send()
         .await?
         .error_for_status()?;
@@ -920,4 +919,27 @@ pub async fn sync_item_to_douban(
         status: "success".to_string(),
         reason: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_pages_carry_the_session_ck() {
+        let url = |cookie: &str| {
+            douban_interest_request(&Client::new(), cookie, "1000001", "done", 50, 50)
+                .build()
+                .unwrap()
+                .url()
+                .to_string()
+        };
+        let base = "https://m.douban.com/rexxar/api/v2/user/1000001/interests\
+                    ?type=movie&status=done&count=50&start=50&for_mobile=1";
+        assert_eq!(
+            url("dbcl2=\"1:x\"; ck=\"aB1d\"; bid=z"),
+            format!("{base}&ck=aB1d")
+        );
+        assert_eq!(url("bid=z"), base);
+    }
 }
